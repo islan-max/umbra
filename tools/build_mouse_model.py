@@ -2,86 +2,39 @@
 
     "C:\\Program Files\\Blender Foundation\\Blender 5.3\\blender.exe" -b -P tools/build_mouse_model.py -- [preview_dir]
 
-Shape: top and side outlines as measured by EloShapes (127.4 x 71.1 x 42.5 mm).
-Seams, side buttons and the underside were measured on pictures of the mouse.
+Every shape comes from mouse_measures.json, measured on photos of a real unit: the camera of
+each photo was solved from landmarks on the mouse, then the shell was fitted to the outlines
+and the seams, buttons and underside were projected onto it. The logo and the printing are vector
+drawings made over the same photos (tools/art/*.svg).
 Units here are millimetres; the exported file is in centimetres.
 Front of the mouse points to +Y, thumb side is -X, the desk is z = 0.
 """
+import json
 import math
+import re
 import sys
 from functools import lru_cache
 from pathlib import Path
+from xml.etree import ElementTree
 
 import bmesh
 import bpy
 from mathutils import Vector
+from mathutils.geometry import interpolate_bezier, tessellate_polygon
 
 OUT = Path(__file__).resolve().parents[1] / "umbra" / "mouse" / "web" / "mouse.glb"
+M = json.loads(Path(__file__).with_name("mouse_measures.json").read_text())
 LENGTH = 127.4
-BASE_TOP = 3.4                  # where the black base ends and the shell starts
-CROSS = 56.2                    # seam behind the main buttons, mm from the front
-WHEEL_Y, WHEEL_Z, WHEEL_R, WHEEL_W = 26.0, 24.9, 11.5, 7.2
+BASE_TOP = 3.2                  # where the black base ends and the shell starts
+WHEEL_Y, WHEEL_Z, WHEEL_R, WHEEL_W = 22.0, 23.2, 10.4, 7.4
+SLOT_END, SLOT_HALF = 32.2, 4.45  # opening around the wheel
 
-# (position 0 front .. 1 back, millimetres)
-LEFT = [(0, 5.5), (.004, 7.9), (.01, 10.9), (.02, 15.5), (.03, 19.7), (.045, 24.9), (.06, 28.5),
-        (.08, 32.3), (.1, 34.8), (.115, 35.4), (.15, 34.8), (.2, 32.9), (.28, 31.2), (.36, 30.4),
-        (.44, 30.1), (.52, 30.5), (.60, 31.6), (.68, 33.3), (.76, 34.2), (.80, 33.9), (.84, 32.7),
-        (.87, 31.1), (.90, 28.8), (.93, 25.5), (.95, 22.4), (.97, 18.3), (.985, 13.8), (.995, 8.9),
-        (1, 2.5)]
-RIGHT = [(0, 5.5), (.004, 7.4), (.01, 9.8), (.02, 13.3), (.03, 16.4), (.045, 20.8), (.06, 25.3),
-         (.08, 30.4), (.1, 33.1), (.115, 33.9), (.15, 33.1), (.2, 32.2), (.28, 32.0), (.36, 32.4),
-         (.44, 33.3), (.52, 34.5), (.60, 35.4), (.66, 35.7), (.72, 35.1), (.76, 34.1), (.80, 32.5),
-         (.84, 30.2), (.87, 28.0), (.90, 25.0), (.93, 21.3), (.95, 18.0), (.97, 13.7), (.985, 9.2),
-         (.995, 4.5), (1, 1.2)]
-HEIGHT = [(0, 20.0), (.01, 21.0), (.03, 22.4), (.06, 24.4), (.1, 27.0), (.15, 30.3), (.2, 33.3),
-          (.24, 35.4), (.28, 37.1), (.32, 38.8), (.36, 40.2), (.40, 41.4), (.44, 42.1),
-          (.48, 42.5), (.52, 42.3), (.56, 41.7), (.60, 40.7), (.64, 39.3), (.68, 37.4),
-          (.72, 35.1), (.76, 32.2), (.80, 28.9), (.84, 25.1), (.87, 21.9), (.90, 18.5),
-          (.93, 14.7), (.95, 11.9), (.97, 8.9), (.985, 6.4), (.995, 4.6), (1, 3.6)]
-# height of the lowest point: the nose and the tail lift off the desk
-UNDER = [(0, 19.1), (.004, 17.7), (.01, 15.7), (.02, 12.6), (.03, 10.0), (.045, 6.6), (.06, 3.7),
-         (.08, 0.6), (.1, 0), (.97, 0), (.985, 1.1), (.995, 2.4), (1, 3.1)]
-# sideways position of the highest point: the hump leans toward the thumb
-PEAK = [(0, 0), (.05, -2.0), (.13, -4.5), (.37, -6.5), (.52, -7.5), (.72, -4.5), (.9, -1.5), (1, 0)]
-
-# Cross sections, from the desk up to the highest point: (width 0..1, height 0..1).
-FRONT = (
-    [(.92, 0), (.925, .12), (.95, .28), (.985, .42), (1, .52), (.98, .61), (.91, .70),
-     (.77, .80), (.55, .90), (.30, .972), (0, 1)],
-    [(.92, 0), (.925, .13), (.95, .35), (.985, .55), (1, .66), (.985, .74), (.92, .82),
-     (.78, .895), (.55, .955), (.30, .99), (0, 1)],
-)
-WAIST = (
-    [(.97, 0), (.985, .12), (1, .25), (.985, .40), (.95, .52), (.88, .65), (.78, .755),
-     (.64, .845), (.46, .92), (.25, .977), (0, 1)],
-    [(.99, 0), (.955, .16), (.945, .32), (.965, .48), (1, .60), (.975, .70), (.89, .80),
-     (.74, .89), (.54, .952), (.29, .99), (0, 1)],
-)
-HUMP = (
-    [(1, 0), (.995, .09), (.965, .235), (.90, .40), (.82, .565), (.70, .735), (.56, .85),
-     (.43, .915), (.30, .955), (.15, .987), (0, 1)],
-    [(.955, 0), (.975, .12), (.995, .27), (1, .40), (.945, .50), (.87, .57), (.76, .70),
-     (.62, .825), (.43, .932), (.21, .991), (0, 1)],
-)
-REAR = (
-    [(.99, 0), (1, .10), (.98, .24), (.93, .39), (.85, .55), (.74, .70), (.62, .81),
-     (.49, .89), (.33, .95), (.17, .987), (0, 1)],
-    [(.975, 0), (.998, .12), (.99, .27), (.95, .43), (.87, .58), (.76, .72), (.63, .83),
-     (.49, .905), (.33, .96), (.17, .99), (0, 1)],
-)
-STATIONS = [(0, FRONT), (.13, FRONT), (.37, WAIST), (.55, HUMP), (.80, REAR), (1, REAR)]
-
-# outer edge of the main buttons: (mm from the front, distance from the centre line)
-SEAM_LEFT = [(0, 37.5), (14.6, 35.6), (21, 33.0), (28, 30.2), (36, 28.2), (44.8, 26.8),
-             (52.7, 25.8), (58, 25.2)]
-SEAM_RIGHT = [(0, 35.5), (15.4, 32.7), (21, 30.8), (28.9, 29.0), (38.4, 27.5), (48, 26.3),
-              (53.5, 25.8), (58, 25.3)]
-
-# thumb buttons seen from the side: (mm from the front, height)
-SIDE_FRONT = [(35.6, 23.3), (37.2, 25.4), (41, 27.2), (48.2, 29.5), (54.8, 31.2), (56.5, 30.4),
-              (56.7, 26.0), (56.4, 22.3), (54.6, 21.2), (45.0, 18.8), (41.4, 18.7), (37.8, 20.8)]
-SIDE_BACK = [(58.7, 30.4), (60.4, 31.8), (67.4, 32.4), (77.8, 31.7), (80.6, 30.6), (79.8, 28.9),
-             (74.8, 23.9), (72.4, 22.8), (66.0, 22.5), (60.2, 22.6), (58.7, 23.8), (58.5, 27.0)]
+# (position 0 front .. 1 back, millimetres): half width of each side, top profile,
+# sideways position of the highest point, and height of the lower edge of each side
+LEFT, RIGHT, HEIGHT, PEAK = M["LEFT"], M["RIGHT"], M["HEIGHT"], M["PEAK"]
+UNDER = (M["UNDER_RIGHT"], M["UNDER_LEFT"])
+# cross sections from the lower edge up to the top, as (width 0..1, height 0..1) per side
+STATIONS = [(0, M["SECTIONS"][0]), *zip(M["STATIONS"], M["SECTIONS"]), (1, M["SECTIONS"][-1])]
 
 
 def curve(points, t):
@@ -110,15 +63,11 @@ def curve(points, t):
             + y1 * (-2 * s**3 + 3 * s**2) + slope(i + 1) * h * (s**3 - s**2))
 
 
-def bell(x, centre, width):
-    return math.exp(-(((x - centre) / width) ** 2))
-
-
 @lru_cache(maxsize=None)
 def profile(t, side):
     """The cross section at t as two curves (width, height) over its own length."""
     pts = []
-    for i in range(len(FRONT[0])):
+    for i in range(len(STATIONS[0][1][0])):
         pts.append(tuple(curve([(at, shape[side][i][k]) for at, shape in STATIONS], t) for k in (0, 1)))
     length = [0.0]
     for (s0, z0), (s1, z1) in zip(pts, pts[1:]):
@@ -139,9 +88,8 @@ def point(t, u):
     s, zf = curve(widths, a * total), curve(heights, a * total)
     peak = curve(PEAK, t)
     x = peak + s * (curve(RIGHT, t) - peak) if side == 0 else peak - s * (curve(LEFT, t) + peak)
-    floor = curve(UNDER, t)
+    floor = curve(UNDER[side], t)
     z = floor + zf * (curve(HEIGHT, t) - floor)
-    z -= 0.9 * bell(t, 0.17, 0.12) * bell(abs(x), 17, 7) * max(0.0, zf) ** 6  # finger dishes
     return Vector((x, LENGTH / 2 - t * LENGTH, z))
 
 
@@ -186,29 +134,43 @@ def u_at_z(t, z, side):
 
 
 def low_u(t, side):
-    """Where the shell starts on this side: on top of the base, or at the very bottom."""
-    if curve(UNDER, t) >= BASE_TOP - 0.05:
+    """Where the shell starts on this side: on top of the base, or at its own lower edge."""
+    if curve(UNDER[side], t) >= BASE_TOP - 0.05:
         return 0.0 if side == 0 else 2.0
     return u_at_z(t, min(BASE_TOP, curve(HEIGHT, t) - 0.1), side)
 
 
+def cross_y(x):
+    """The seam behind the main buttons: millimetres from the front at sideways position x."""
+    return curve(M["CROSS"], x)
+
+
 def seam_u(t, side):
     y = t * LENGTH
-    x = curve(SEAM_RIGHT if side == 0 else SEAM_LEFT, y)
+    x = curve(M["SEAM_RIGHT" if side == 0 else "SEAM_LEFT"], y)
     corner = 4.0
-    if y > CROSS - corner:  # rounded rear corner of the button
-        x -= corner - math.sqrt(max(0.0, corner**2 - (y - (CROSS - corner)) ** 2))
+    end = cross_y((x - corner) * (1 if side == 0 else -1))
+    if y > end - corner:  # rounded rear corner of the button
+        x -= corner - math.sqrt(max(0.0, corner**2 - (y - (end - corner)) ** 2))
     return u_at_x(t, x if side == 0 else -x)
 
 
 def half_gap(t):
     """Half the space between the two buttons: wide around the wheel, a hairline behind it."""
     y = t * LENGTH
-    if y < 33.6:
-        return 4.7
-    if y < 36.2:
-        return 0.2 + 4.5 * math.sqrt(max(0.0, 1 - ((y - 33.6) / 2.6) ** 2))
+    if y < SLOT_END - 2.4:
+        return SLOT_HALF
+    if y < SLOT_END:
+        return 0.2 + (SLOT_HALF - 0.2) * math.sqrt(max(0.0, 1 - ((y - SLOT_END + 2.4) / 2.4) ** 2))
     return 0.2
+
+
+def on_cross_seam(u_of_t, offset):
+    """t where the line u_of_t crosses the seam behind the buttons, shifted by offset mm."""
+    t = 55.0 / LENGTH
+    for _ in range(5):
+        t = (cross_y(point(t, u_of_t(t)).x) + offset) / LENGTH
+    return t
 
 
 # ------------------------------------------------------------------ mesh helpers
@@ -268,13 +230,20 @@ def span(a, b, n):
     return [a + (b - a) * i / n for i in range(n + 1)]
 
 
-def button_panel(name, t0, t1, u_from, u_to, wall=1.3, nt=100, nu=34):
-    """A separate piece of the shell, with a dark wall around its edge so the seam reads."""
-    ts = eased(t0, t1, nt)
-    uv = [[(t, u) for u in span(u_from(t), u_to(t), nu)] for t in ts]
+def button_panel(name, end, u_from, u_to, wall=0.8, nt=100, nu=34):
+    """A separate piece of the shell, with a dark wall around its edge so the seam reads.
+
+    end(u_of_t) says where the piece stops along the line u_of_t.
+    """
+    columns = []
+    for j in range(nu + 1):
+        def u_of_t(t, f=j / nu):
+            return u_from(t) + (u_to(t) - u_from(t)) * f
+        columns.append([(t, u_of_t(t)) for t in eased(0, end(u_of_t), nt)])
+    uv = [list(row) for row in zip(*columns)]
     rows = [[point(t, u) for t, u in row] for row in uv]
     loft(name, rows, "shell")
-    last_r, last_c = len(ts) - 1, nu
+    last_r, last_c = nt, nu
     loop = ([(0, j) for j in range(last_c + 1)] + [(i, last_c) for i in range(1, last_r + 1)]
             + [(last_r, j) for j in range(last_c - 1, -1, -1)] + [(i, 0) for i in range(last_r - 1, 0, -1)])
     edge = [rows[i][j] - normal(*uv[i][j]) * 0.1 for i, j in loop]
@@ -332,37 +301,25 @@ def ring(name, outer, inner, z_bottom, z_top, material_name):
     return make(name, verts, faces, material_name, sharp=35)
 
 
-def lettering(text, width):
-    """Flat text as (vertices, faces), `width` millimetres long, starting at x = 0."""
-    font = bpy.data.curves.new("text", "FONT")
-    font.body, font.size, font.offset = text, 1.0, 0.016
-    obj = bpy.data.objects.new("text", font)
-    bpy.context.collection.objects.link(obj)
-    mesh = bpy.data.meshes.new_from_object(obj.evaluated_get(bpy.context.evaluated_depsgraph_get()))
-    bpy.data.objects.remove(obj)
-    xs = [v.co.x for v in mesh.vertices]
-    k = width / (max(xs) - min(xs))
-    verts = [((v.co.x - min(xs)) * k, v.co.y * k) for v in mesh.vertices]
-    return verts, [tuple(p.vertices) for p in mesh.polygons]
-
-
 # ------------------------------------------------------------------ parts
 
 def shell():
-    gap_u, gap_t = 0.010, 0.2 / LENGTH
-    split = CROSS / LENGTH
+    gap_u, gap = 0.005, 0.15
+
+    def button_end(u_of_t):
+        return on_cross_seam(u_of_t, -gap)
 
     # main buttons
-    button_panel("button_right", 0, split - gap_t,
+    button_panel("button_right", button_end,
                  lambda t: seam_u(t, 0) + gap_u, lambda t: u_at_x(t, half_gap(t)))
-    button_panel("button_left", 0, split - gap_t,
+    button_panel("button_left", button_end,
                  lambda t: u_at_x(t, -half_gap(t)), lambda t: seam_u(t, 1) - gap_u)
     # the strip with the light, in front of the wheel
-    button_panel("nose", 0, 11.2 / LENGTH,
-                 lambda t: u_at_x(t, 4.35), lambda t: u_at_x(t, -4.35), nt=30, nu=14)
+    button_panel("nose", lambda _: 12.8 / LENGTH,
+                 lambda t: u_at_x(t, SLOT_HALF - 0.25), lambda t: u_at_x(t, 0.25 - SLOT_HALF),
+                 nt=30, nu=14)
 
     # one welded piece: both side walls plus the whole back
-    start = split + gap_t
     side_n, back_n = 22, 60
     verts, faces = [], []
 
@@ -370,20 +327,35 @@ def shell():
         faces.extend(grid(len(rows), len(rows[0]), len(verts)))
         verts.extend(v for row in rows for v in row)
 
-    front = eased(0, start, 90)
-    add([[point(t, u) for u in span(low_u(t, 0), seam_u(t, 0) - gap_u, side_n)] for t in front])
-    add([[point(t, u) for u in span(seam_u(t, 1) + gap_u, low_u(t, 1), side_n)] for t in front])
-    right_cut, left_cut = seam_u(start, 0) - gap_u, 2 - (seam_u(start, 1) + gap_u)
-    right_low, left_low = low_u(start, 0), 2 - low_u(start, 1)
-    rows = []
-    for t in eased(start, 1, 110):
+    start_r = on_cross_seam(lambda t: seam_u(t, 0) - gap_u, gap)
+    start_l = on_cross_seam(lambda t: seam_u(t, 1) + gap_u, gap)
+    add([[point(t, u) for u in span(low_u(t, 0), seam_u(t, 0) - gap_u, side_n)]
+         for t in eased(0, start_r, 90)])
+    add([[point(t, u) for u in span(seam_u(t, 1) + gap_u, low_u(t, 1), side_n)]
+         for t in eased(0, start_l, 90)])
+
+    right_cut, left_cut = seam_u(start_r, 0) - gap_u, 2 - (seam_u(start_l, 1) + gap_u)
+    right_low, left_low = low_u(start_r, 0), 2 - low_u(start_l, 1)
+
+    def edges(t):
+        """u of the right edge, right cut, left cut and left edge of the back at t."""
         r0, l0 = low_u(t, 0), 2 - low_u(t, 1)
         r1 = r0 + (right_cut - right_low) / (1 - right_low) * (1 - r0)
         l1 = l0 + (left_cut - left_low) / (1 - left_low) * (1 - l0)
-        rows.append([point(t, u) for u in span(r0, r1, side_n)]
-                    + [point(t, u) for u in span(r1, 2 - l1, back_n)][1:]
-                    + [point(t, u) for u in span(2 - l1, 2 - l0, side_n)][1:])
-    add(rows)
+        return r0, r1, 2 - l1, 2 - l0
+
+    # (u as a function of t, t where that column starts), right to left
+    columns = [(lambda t, f=j / side_n: edges(t)[0] + (edges(t)[1] - edges(t)[0]) * f, start_r)
+               for j in range(side_n + 1)]
+    for j in range(1, back_n + 1):
+        def across(t, f=j / back_n):
+            return edges(t)[1] + (edges(t)[2] - edges(t)[1]) * f
+        start = start_l if j == back_n else on_cross_seam(across, gap)
+        columns.append((across, start))
+    columns += [(lambda t, f=j / side_n: edges(t)[2] + (edges(t)[3] - edges(t)[2]) * f, start_l)
+                for j in range(1, side_n + 1)]
+    add([[point(t, u_of_t(t)) for u_of_t, t in ((c, s + (1 - s) * e) for c, s in columns)]
+         for e in eased(0, 1, 110)])
     make("body", verts, faces, "shell", weld=True)
 
     # dark inside, visible through the seams and around the wheel
@@ -392,61 +364,78 @@ def shell():
         row = []
         for u in span(low_u(t, 0), low_u(t, 1), 90):
             p = point(t, u)
-            in_slot = abs(p.x) < 5.0 and 11.5 < t * LENGTH < 34.5
+            in_slot = abs(p.x) < 5.0 and 12.0 < t * LENGTH < SLOT_END
             row.append(p - normal(t, u) * (8.0 if in_slot else 1.4))
         rows.append(row)
     loft("core", rows, "core")
 
-    # closing faces at both ends
-    for name, t in (("cap_front", 0.0), ("cap_back", 1.0)):
-        edge = [point(t, u) for u in span(low_u(t, 0), low_u(t, 1), 48)]
-        make(name, edge, [tuple(range(len(edge)))], "shell")
+    # closing face at the tail
+    edge = [point(1.0, u) for u in span(low_u(1.0, 0), low_u(1.0, 1), 48)]
+    make("cap_back", edge, [tuple(range(len(edge)))], "shell")
 
 
-def nose_and_base():
-    base_from = bisect(0.03, 0.09, lambda t: curve(UNDER, t) < BASE_TOP - 0.05)
+CORNER_T = 0.158                # where the front face ends on each side
 
-    # slanted front face under the buttons
-    rows = []
-    for t in eased(0, base_from, 36):
-        a, b = point(t, low_u(t, 0)), point(t, low_u(t, 1))
-        rows.append([a.lerp(b, k / 20) for k in range(21)])
-    loft("front_face", rows, "shell")
 
-    # raised column in the middle of it, from the light down to the port
-    column = [(BASE_TOP, 7.4), (9.0, 6.3), (18.4, 4.6)]
+def base_front(x):
+    """A point of the front edge of the base."""
+    return Vector((x, LENGTH / 2 - curve(M["BASE_FRONT"], x), BASE_TOP))
+
+
+def front_edge():
+    """Lower edge of the shell around the front, from the right corner to the left one."""
+    right = [point(t, low_u(t, 0)) for t in eased(0, CORNER_T, 56)]
+    left = [point(t, low_u(t, 1)) for t in eased(0, CORNER_T, 56)]
+    middle = [right[0].lerp(left[0], k / 8) for k in range(1, 8)]
+    return right[::-1] + middle + left
+
+
+def front_face():
+    """Under the wavy front lip of the buttons: a shadow gap, then the lower face."""
+    lip = front_edge()
+    face, gap, soffit = [], [], []
+    for p in lip:
+        side = "p" if p.x > 0 else "m"
+        deep = min(1.0, max(0.0, (p.z - BASE_TOP) / 6))
+        top = p + Vector((0, -1.1, -0.2)) * deep
+        bottom = base_front(p.x * 0.965)
+        height = max(top.z - bottom.z, 0.1)
+        open_by = 0.6 * max(0.0, curve(M["LIP"][side], abs(p.x)) - curve(M["GAP"][side], abs(p.x)))
+        low = top.lerp(bottom, min(0.9, open_by * deep / height))
+        face.append([top.lerp(bottom, k / 12) for k in range(13)])
+        gap.append([top + Vector((0, 0.12, 0)), low + Vector((0, 0.12, 0))])
+        soffit.append([p, top + Vector((0, 0.12, 0))])
+    loft("front_face", face, "shell")
+    loft("front_gap", gap, "core")
+    loft("front_soffit", soffit, "core")
+
+
+def column():
+    """The raised middle of the front, from the light down to the port, and the port itself."""
+    half_width = [(BASE_TOP, 7.6), (14.0, 5.4), (19.2, 4.3)]
+    low, high = base_front(0), Vector((0, LENGTH / 2 - 1.2, 19.2))
+
+    def y_at(z):
+        return low.y + (high.y - low.y) * (z - low.z) / (high.z - low.z)
+
     face, edges = [], ([], [])
-    for z in span(BASE_TOP, 18.4, 30):
-        t = bisect(0.0, base_from + 0.002, lambda t: curve(UNDER, t) < z)
-        y, half = LENGTH / 2 - t * LENGTH, curve(column, z)
-        face.append([Vector((-half, y - 0.3, z)), Vector((-half + 0.35, y + 0.9, z)),
-                     Vector((half - 0.35, y + 0.9, z)), Vector((half, y - 0.3, z))])
+    for z in span(BASE_TOP, 19.2, 30):
+        y, half = y_at(z), curve(half_width, z)
+        face.append([Vector((-half, y - 0.4, z)), Vector((-half + 0.35, y + 0.8, z)),
+                     Vector((half - 0.35, y + 0.8, z)), Vector((half, y - 0.4, z))])
         for edge, sign in zip(edges, (-1, 1)):
-            edge.append([Vector((sign * half, y + 0.12, z)), Vector((sign * (half + 0.45), y + 0.12, z))])
+            edge.append([Vector((sign * half, y + 0.15, z)), Vector((sign * (half + 0.45), y + 0.15, z))])
     loft("column", face, "shell", sharp=30)
     loft("column_edge_a", edges[0], "core")
     loft("column_edge_b", edges[1], "core")
 
-    def inset(p, by, z):
-        return Vector((p.x - math.copysign(min(by, abs(p.x) * 0.6), p.x), p.y, z))
-
-    rows = []
-    for t in eased(base_from, 1, 120):
-        right, left = point(t, low_u(t, 0)), point(t, low_u(t, 1))
-        floor = curve(UNDER, t)
-        mid, bottom = min(max(floor, 2.1), right.z), min(max(floor, 0.5), right.z)
-        rows.append([right, inset(right, 1.1, mid), inset(right, 4.2, bottom),
-                     inset(left, 4.2, bottom), inset(left, 1.1, mid), left])
-    loft("base", rows, "base", sharp=30)
-    make("base_front", rows[0], [tuple(range(6))], "base")
-
-    # USB-C port on the front face
-    t = bisect(0.03, 0.06, lambda t: curve(UNDER, t) < 5.6)
-    outward = Vector((0, 1.5, -1)).normalized()
-    centre = Vector((0, LENGTH / 2 - t * LENGTH, 6.0))
-    for name, w, h, forward, look in (("port_frame", 12.0, 6.4, 0.95, "shell"),
-                                      ("port_ring", 9.4, 3.8, 1.25, "metal"),
-                                      ("port_hole", 8.0, 2.5, 1.42, "core")):
+    outward = Vector((0, high.z - low.z, high.y - low.y)).normalized()
+    outward.z = -abs(outward.z)
+    centre = Vector((0, y_at(5.4), 5.4))
+    for name, w, h, forward, look in (("port_frame", 11.4, 5.0, 0.65, "shell"),
+                                      ("port_ring", 9.3, 3.4, 0.95, "metal"),
+                                      ("port_hole", 8.2, 2.4, 1.12, "core"),
+                                      ("port_tongue", 6.2, 0.7, 1.2, "trim")):
         pts = oval(0, 0, w, h, power=3.2)
         n = len(pts)
         verts = [Vector((x, y, 0.4)) for x, y in pts] + [Vector((x, y, -1.2)) for x, y in pts]
@@ -454,6 +443,31 @@ def nose_and_base():
         obj = make(name, verts, faces, look, sharp=35)
         obj.rotation_euler = outward.to_track_quat("Z", "Y").to_euler()
         obj.location = (centre + outward * forward) * 0.1
+
+
+def base():
+    """The black bottom: it follows the lower edge of the shell and narrows toward the desk."""
+    ts = eased(CORNER_T, 1, 130)
+    right = [point(t, low_u(t, 0)) for t in ts]
+    left = [point(t, low_u(t, 1)) for t in ts]
+    front = [base_front(x) for x in span(left[0].x * 0.965, right[0].x * 0.965, 40)]
+    loop = right + left[::-1] + front[1:-1]
+
+    def inset(p, by, z):
+        from_front = LENGTH / 2 - p.y
+        floor = min(curve(UNDER[0], from_front / LENGTH), 1.0)  # the base stays thick at the tail
+        rear = max(0.0, (from_front - (LENGTH - 14)) / 14)
+        y = p.y - by if from_front < 22 else p.y + by * rear**2
+        across = p.x - curve(PEAK, from_front / LENGTH)  # the tail is not centred on x = 0
+        return Vector((p.x - math.copysign(min(by, abs(across) * 0.6), across), y,
+                       min(max(floor, z), p.z)))
+
+    rings = [loop, [inset(p, 0.9, 1.9) for p in loop], [inset(p, 3.2, 0.5) for p in loop]]
+    n = len(loop)
+    faces = [(r * n + k, r * n + (k + 1) % n, (r + 1) * n + (k + 1) % n, (r + 1) * n + k)
+             for r in range(2) for k in range(n)]
+    faces.append(tuple(range(2 * n, 3 * n)))
+    make("base", [v for ring_ in rings for v in ring_], faces, "base", sharp=30)
 
 
 def wheel():
@@ -480,15 +494,15 @@ def wheel():
     for side in (-1, 1):
         x = side * (w / 2 + 0.06)
         make("wheel_hub%d" % (side > 0), circle(side * (w / 2 - 0.3), r - 3), [tuple(range(64))], "trim")
-        make("wheel_rim%d" % (side > 0), circle(x, r - 1.5) + circle(x, r - 2.7),
-             [(k, (k + 1) % 64, (k + 1) % 64 + 64, k + 64) for k in range(64)], "metal")
+        make("wheel_rim%d" % (side > 0), circle(x, r - 0.9) + circle(x, r - 2.4),
+             [(k, (k + 1) % 64, (k + 1) % 64 + 64, k + 64) for k in range(64)], "shell")
 
 
 def light():
-    t = 8.4 / LENGTH
+    t = 8.8 / LENGTH
     z = point(t, u_at_x(t, 0)).z
-    plate("light", oval(0, 8.4, 3.8, 1.35, power=3), z - 0.2, z + 0.22, "led")
-    plate("light_back", oval(0, 8.4, 5.0, 2.4, power=3), z - 0.9, z - 0.25, "core")  # no glow inside
+    plate("light", oval(0, 8.8, 3.6, 0.95, power=3), z - 0.2, z + 0.16, "led")
+    plate("light_back", oval(0, 8.8, 4.8, 2.0, power=3), z - 0.9, z - 0.25, "core")  # no glow inside
 
 
 def on_side(y, z, lift):
@@ -499,7 +513,7 @@ def on_side(y, z, lift):
 
 
 def side_button(name, shape, index):
-    edge = outline(shape, 6)
+    edge = outline(shape, 4)
     centre = sum(edge, Vector((0, 0))) / len(edge)
     n = len(edge)
 
@@ -519,64 +533,131 @@ def side_button(name, shape, index):
     anchor(index, on_side(*centre, 2.4))
 
 
-def logo():
-    def wrap(verts, faces, name):
-        make(name, [on_side(y, z, 0.16) for y, z in verts], faces, "logo")
+def inside(p, loop):
+    """Even-odd test: is the point inside the closed loop?"""
+    hit = False
+    for (x0, y0), (x1, y1) in zip(loop, loop[1:] + loop[:1]):
+        if (y0 > p[1]) != (y1 > p[1]) and p[0] < x0 + (p[1] - y0) / (y1 - y0) * (x1 - x0):
+            hit = not hit
+    return hit
 
-    verts, faces = lettering("ATTACK SHARK", 16.5)
-    wrap([(19.5 + x, 11.2 + y + 0.17 * x) for x, y in verts], faces, "logo_text")
-    fin = [(14.0, 9.6), (15.9, 12.6), (18.3, 14.4), (17.4, 12.4), (17.9, 10.4), (16.4, 11.3)]
-    wrap(fin, [(0, 1, 5), (1, 2, 3), (1, 3, 5), (3, 4, 5)], "logo_fin")
+
+def shapes(loops):
+    """Groups traced loops into [outline, hole, hole...], one group per solid piece."""
+    around = [[j for j, other in enumerate(loops) if j != i and inside(loop[0], other)]
+              for i, loop in enumerate(loops)]
+    return [[loop] + [loops[j] for j in range(len(loops))
+                      if i in around[j] and len(around[j]) == len(around[i]) + 1]
+            for i, loop in enumerate(loops) if len(around[i]) % 2 == 0]
+
+
+def filled(loops, max_edge=None):
+    """Triangles filling a set of closed 2D loops (holes included), optionally subdivided."""
+    tris = []
+    for group in shapes(loops):
+        flat = [Vector(p) for loop in group for p in loop]
+        tris += [[flat[i] for i in tri] for tri in
+                 tessellate_polygon([[Vector((*p, 0)) for p in loop] for loop in group])]
+    done = []
+    while tris:
+        a, b, c = tris.pop()
+        sides = [((a - b).length, a, b, c), ((b - c).length, b, c, a), ((c - a).length, c, a, b)]
+        length, p, q, r = max(sides, key=lambda side: side[0])
+        if max_edge and length > max_edge:
+            mid = (p + q) / 2
+            tris += [(p, mid, r), (mid, q, r)]
+        else:
+            done.append((a, b, c))
+    verts = [v for tri in done for v in tri]
+    return verts, [(i, i + 1, i + 2) for i in range(0, len(verts), 3)]
+
+
+def art(name):
+    """The shapes drawn in tools/art/<name>.svg: (fill override, closed loops in mm)."""
+    found = []
+    root = ElementTree.parse(Path(__file__).with_name("art") / (name + ".svg")).getroot()
+    for node in root.iter("{http://www.w3.org/2000/svg}path"):
+        loops = []
+        for command, numbers in re.findall(r"([MLC])([^MLCZ]*)", node.get("d")):
+            values = [float(n) for n in numbers.split()]
+            points = [Vector(values[i:i + 2]) for i in range(0, len(values), 2)]
+            if command == "M":
+                loops.append(points)
+            elif command == "L":
+                loops[-1] += points
+            else:
+                loops[-1] += interpolate_bezier(loops[-1][-1], *points, 9)[1:]
+        for loop in loops:  # tessellation fails on repeated points
+            loop[:] = [p for p, before in zip(loop, loop[-1:] + loop[:-1]) if (p - before).length > 0.004]
+        found.append((node.get("fill"), [loop for loop in loops if len(loop) > 2]))
+    return found
+
+
+def decal(name, drawn, place, material_name, max_edge=None, weld=False):
+    """One mesh with every shape laid on the surface; place(u, v, layer) gives the 3D point."""
+    verts, faces = [], []
+    for i, loops in enumerate(drawn):
+        flat, triangles = filled(loops, max_edge)
+        faces += [tuple(k + len(verts) for k in triangle) for triangle in triangles]
+        verts += [place(u, v, 0.002 * (i % 3)) for u, v in flat]  # overlapping strokes never z-fight
+    make(name, verts, faces, material_name, weld=weld)
+
+
+def logo():
+    """The shark fin and lettering on the thumb side."""
+    decal("logo", [loops for _, loops in art("logo")],
+          lambda y, z, layer: on_side(y, -z, 0.14 + layer), "logo", max_edge=1.0, weld=True)
 
 
 def underside():
-    # skates
-    front = [(-22, 13.5), (-10, 12.8), (10, 12.8), (22, 13.5), (25, 16), (26.5, 26), (23, 27.6),
-             (0, 28), (-23, 27.6), (-26.5, 26), (-25, 16)]
-    plate("skate_front", outline(front, 5), 0.0, 0.7, "skate")
+    parts = M["UNDERSIDE"]
 
-    def edge(y, side):
-        t = y / LENGTH
-        return abs(point(t, low_u(t, side)).x) - 4.2
+    def fit(name, power=2.0, grow=0.0):
+        """Oval inscribed in the measured bounding box of a part."""
+        xs, ys = zip(*parts[name])
+        return oval((min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2,
+                    max(xs) - min(xs) + grow, max(ys) - min(ys) + grow, power=power)
 
-    for side, sign in ((0, 1), (1, -1)):
-        width = [(86, 3.0), (92, 9.0), (100, 11.0), (110, 11.0), (116, 9.5), (120, 5.0)]
-        outer = [(sign * (edge(y, side) - 0.9), y) for y in span(86, 120, 20)]
-        inner = [(sign * (edge(y, side) - 0.9 - curve(width, y)), y) for y in span(120, 86, 20)]
-        plate("skate_back_%d" % side, outer + inner, 0.0, 0.7, "skate")
+    def groove(name, points, width=0.35):
+        centre = sum((Vector(p) for p in points), Vector((0, 0))) / len(points)
+        inner = [tuple(Vector(p) + (centre - Vector(p)).normalized() * width) for p in points]
+        ring(name, points, inner, 0.42, 0.55, "core")
 
+    for name in ("skate_front", "skate_back_p", "skate_back_m"):
+        plate(name, outline(parts[name], 3), 0.0, 0.7, "skate")
+
+    groove("spine", parts["spine"])
     # sensor window with its ring-shaped skate
-    plate("sensor_seat", oval(0, 55, 14.6, 23, power=4), 0.15, 0.6, "core")
-    ring("skate_sensor", oval(0, 55, 12, 16.5), oval(0, 55, 7.4, 12), 0.0, 0.5, "skate")
-    plate("sensor", oval(0, 55, 5.0, 7.5), 0.1, 0.6, "trim")
+    ring("skate_sensor", fit("sensor_outer", 2.6), fit("sensor_inner", 2.6), 0.0, 0.5, "skate")
+    plate("sensor_seat", fit("sensor_inner", 2.6), 0.2, 0.6, "core")
+    plate("sensor", fit("sensor_eye", 4), 0.1, 0.6, "trim")
 
     # connection switch, DPI button and its light
-    plate("switch_seat", oval(18.3, 59, 8.6, 8.6), 0.25, 0.6, "core")
-    plate("switch_knob", oval(18.3, 59, 6.0, 2.2, power=3), -0.1, 0.5, "trim")
-    plate("dpi_seat", oval(-15.2, 54, 8.4, 11.0, power=2.4), 0.3, 0.6, "core")
-    plate("button_dpi", oval(-15.2, 54, 6.0, 8.6, power=2.4), -0.25, 0.6, "trim")
-    plate("dpi_light", oval(-15.4, 45.5, 1.6, 1.6), 0.2, 0.6, "blue")
-    anchor(5, under(-15.2, 54, -0.9))
+    plate("switch_seat", fit("switch_seat", 2.6), 0.3, 0.6, "core")
+    plate("switch_knob", fit("switch_knob", 3), -0.1, 0.5, "trim")
+    plate("dpi_seat", fit("dpi_seat", 2.6), 0.3, 0.6, "core")
+    plate("button_dpi", fit("dpi_button", 2.4), -0.25, 0.6, "trim")
+    plate("dpi_light", fit("dpi_light"), 0.2, 0.6, "core")
+    xs, ys = zip(*parts["dpi_button"])
+    anchor(5, under(sum(xs) / len(xs), sum(ys) / len(ys), -0.9))
 
     # charging contacts for the dock
-    for i, x in enumerate((3.8, -3.2)):
-        ring("contact_ring%d" % i, oval(x, 81, 4.8, 4.8), oval(x, 81, 2.2, 2.2), 0.15, 0.6, "gold")
-        plate("contact_hole%d" % i, oval(x, 81, 2.2, 2.2), 0.3, 0.6, "core")
+    for name in ("contact_p", "contact_m"):
+        ring(name + "_seat", fit(name, grow=0.8), fit(name, grow=-0.6), 0.2, 0.6, "core")
+        plate(name, fit(name, grow=-0.6), 0.15, 0.6, "gold")
 
     # receiver storage lid
-    ring("lid_groove", oval(0, 103, 18, 19, power=7), oval(0, 103, 17.2, 18.2, power=7), 0.4, 0.55, "core")
-    plate("lid_notch", oval(0, 97.5, 10, 1.0, power=4), 0.38, 0.55, "core")
+    groove("lid_groove", fit("lid", 8))
+    plate("lid_slot", fit("lid_slot", 6), 0.38, 0.55, "core")
+    plate("lid_notch", parts["lid_notch"], 0.38, 0.55, "core")
+    plate("lid_arrow", parts["lid_arrow"], 0.38, 0.55, "print")
+    plate("tab_front", fit("tab_front", 6), 0.2, 0.6, "trim")
 
-    # printing, readable from below with the front of the mouse upwards
-    # (text, width, centre, baseline in mm from the front); +x is on the left when seen from below
-    prints = [("MODEL V3", 21.0, 4.2, 40.0), ("PRO", 6.6, -11.8, 39.7), ("2.4G", 4.4, 10.6, 51.0),
-              ("USB", 4.0, 10.6, 56.0), ("BT", 2.5, 10.6, 61.0), ("DPI", 3.3, -9.3, 59.0),
-              ("UK  FC  CE", 14.0, 0.0, 70.0), ("ANATEL  RoHS", 15.0, 0.0, 74.5), ("Made in China", 12.5, 0.0, 90.0)]
-    for i, (text, width, x_centre, y) in enumerate(prints):
-        verts, faces = lettering(text, width)
-        make("print%d" % i, [under(x_centre + width / 2 - x, y - h, 0.42) for x, h in verts], faces, "print")
-    ring("print_pro_box", oval(-11.8, 38.5, 9.2, 4.4, power=7), oval(-11.8, 38.5, 8.5, 3.7, power=7),
-         0.42, 0.55, "print")
+    # printing and certification marks (the serial number is left out)
+    drawn = art("underside")
+    for name, dim in (("print", False), ("print_dim", True)):
+        decal(name, [loops for fill, loops in drawn if bool(fill) == dim],
+              lambda x, y, layer: under(-x, y, 0.42 + layer), name)
 
 
 def anchor(index, location):
@@ -599,19 +680,21 @@ def build():
     material("metal", (0.45, 0.45, 0.47), rough=0.3, metal=1.0)
     material("gold", (0.75, 0.53, 0.20), rough=0.3, metal=1.0)
     material("logo", (0.09, 0.09, 0.10), rough=0.4)
-    material("print", (0.55, 0.55, 0.57), rough=0.5)
+    material("print", (0.45, 0.46, 0.47), rough=0.5)
+    material("print_dim", (0.10, 0.11, 0.12), rough=0.4)
     material("led", (0.0, 0.55, 0.65), rough=0.3, glow=(0.0, 0.85, 1.0))
-    material("blue", (0.0, 0.2, 0.8), rough=0.3, glow=(0.05, 0.4, 1.0))
 
     shell()
-    nose_and_base()
+    front_face()
+    column()
+    base()
     wheel()
     light()
-    side_button("button_side_front", SIDE_FRONT, 3)
-    side_button("button_side_back", SIDE_BACK, 4)
+    side_button("button_side_front", M["SIDE_FRONT"], 3)
+    side_button("button_side_back", M["SIDE_BACK"], 4)
     logo()
     underside()
-    for index, y, x in ((0, 24, -17), (1, 24, 15)):
+    for index, y, x in ((0, 28, -17), (1, 28, 15)):
         anchor(index, point(y / LENGTH, u_at_x(y / LENGTH, x)))
     anchor(2, Vector((0, LENGTH / 2 - WHEEL_Y, WHEEL_Z + WHEEL_R)))
 
