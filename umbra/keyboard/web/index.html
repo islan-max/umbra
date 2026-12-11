@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="token" content="{{TOKEN}}">
+<title>Umbra</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Umbra <small>Pichau VirgoPro · teclado magnético</small></h1>
+    <nav class="glass" id="tabs"></nav>
+    <div class="pill glass" id="status"><span class="dot"></span><span id="statusText">conectando…</span></div>
+  </header>
+  <section id="offline" class="glass" hidden>
+    <h2>Teclado não encontrado</h2>
+    <p class="dim" id="offlineText">Confira o cabo USB. O app tenta de novo sozinho.</p>
+  </section>
+  <section class="stage glass" id="stage" hidden><div class="case"><div class="board" id="board"></div></div></section>
+  <main class="panel glass" id="panel" hidden></main>
+</div>
+<div id="toast" role="status"></div>
+<script src="app.js"></script>
+</body>
+</html>
