@@ -9,8 +9,8 @@ const PARTS = ["button_left", "button_right", "wheel", "button_side_front", "but
 const ACCENT = new THREE.Color(0x0a84ff);
 const CENTER = 2.0; // height of the middle of the mouse, in cm
 const FINISH = {
-  white: { shell: 0xb9bac0, base: 0x9d9ea4 },
-  black: { shell: 0x1c1c1f, base: 0x141416 },
+  white: { shell: 0xb9bac0, base: 0x17171a, logo: 0x46474e },
+  black: { shell: 0x1c1c1f, base: 0x111113, logo: 0x8e8f96 },
 };
 // [azimuth, angle from the top, distance]
 const VIEWS = {
@@ -94,7 +94,7 @@ export async function createScene(container, { onPick, onFrame }) {
     o.material.side = THREE.DoubleSide;
     o.castShadow = o.receiveShadow = true;
     meshes.push(o);
-    if (o.material.name === "shell" || o.material.name === "base") painted.push(o);
+    if (o.material.name in FINISH.white) painted.push(o);
   });
   const parts = PARTS.map(name => model.getObjectByName(name));
   const anchors = PARTS.map((_, i) => model.getObjectByName("anchor_" + i));
