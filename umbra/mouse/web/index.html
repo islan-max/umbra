@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="token" content="{{TOKEN}}">
+<title>Umbra</title>
+<link rel="stylesheet" href="/style.css">
+<script type="importmap">
+{ "imports": { "three": "/vendor/three/three.module.js", "three/addons/": "/vendor/three/addons/" } }
+</script>
+</head>
+<body>
+<div id="app">
+  <aside class="sidebar glass">
+    <div class="brand">
+      <b>Umbra</b>
+      <small>Attack Shark V3 Pro</small>
+    </div>
+    <nav id="nav"></nav>
+    <div class="device">
+      <div class="status"><i id="dot"></i><span id="status">Procurando o mouse…</span></div>
+      <div class="battery"><div class="cell"><i id="level"></i></div><b id="pct">–</b></div>
+      <div class="profile" id="profileName"></div>
+    </div>
+  </aside>
+
+  <main id="stage">
+    <div id="view3d"></div>
+    <svg id="wires"></svg>
+    <div id="callouts"></div>
+    <p id="dragHint">Arraste para girar · clique num botão do mouse</p>
+    <div id="applybar" class="glass" hidden>
+      <span id="applyText">Alterações ainda não estão no mouse</span>
+      <button class="ghost" id="discard">Descartar</button>
+      <button class="primary" id="apply">Aplicar</button>
+    </div>
+  </main>
+
+  <section id="panel" class="glass"></section>
+</div>
+
+<div id="toast" role="status"></div>
+<dialog id="modal" class="glass">
+  <form method="dialog">
+    <p id="modalText"></p>
+    <input id="modalInput" type="text" maxlength="40" autocomplete="off">
+    <div class="actions">
+      <button class="ghost" value="cancel">Cancelar</button>
+      <button class="primary" value="ok">OK</button>
+    </div>
+  </form>
+</dialog>
+
+<script type="module" src="/app.js"></script>
+</body>
+</html>
