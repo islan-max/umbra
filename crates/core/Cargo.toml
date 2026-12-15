@@ -1,0 +1,10 @@
+[package]
+name = "umbra-core"
+description = "Contract shared by every device module"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json.workspace = true
