@@ -2066,7 +2066,7 @@ checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 
 [[package]]
 name = "umbra"
-version = "0.1.0-beta"
+version = "0.2.0-beta"
 dependencies = [
  "serde_json",
  "tao",
@@ -2079,21 +2079,21 @@ dependencies = [
 
 [[package]]
 name = "umbra-core"
-version = "0.1.0-beta"
+version = "0.2.0-beta"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "umbra-hid"
-version = "0.1.0-beta"
+version = "0.2.0-beta"
 dependencies = [
  "windows-sys 0.101.0",
 ]
 
 [[package]]
 name = "umbra-keyboard"
-version = "0.1.0-beta"
+version = "0.2.0-beta"
 dependencies = [
  "serde",
  "serde_json",
@@ -2104,7 +2104,7 @@ dependencies = [
 
 [[package]]
 name = "umbra-mouse"
-version = "0.1.0-beta"
+version = "0.2.0-beta"
 dependencies = [
  "serde",
  "serde_json",
