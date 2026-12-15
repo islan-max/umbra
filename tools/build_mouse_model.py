@@ -1,4 +1,4 @@
-"""Builds the 3D model of the Attack Shark V3 Pro (umbra/mouse/web/mouse.glb).
+"""Builds the 3D model of the Attack Shark V3 Pro (web/mouse/mouse.glb).
 
     "C:\\Program Files\\Blender Foundation\\Blender 5.3\\blender.exe" -b -P tools/build_mouse_model.py -- [preview_dir]
 
@@ -14,7 +14,7 @@ from pathlib import Path
 import bpy
 from mathutils import Vector
 
-OUT = Path(__file__).resolve().parents[1] / "umbra" / "mouse" / "web" / "mouse.glb"
+OUT = Path(__file__).resolve().parents[1] / "web" / "mouse" / "mouse.glb"
 LENGTH = 127.4
 BASE = 2.4  # bottom of the shell above the desk
 

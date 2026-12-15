@@ -1,0 +1,147 @@
+//! Minimal Windows HID access.
+use std::mem::{size_of, zeroed};
+use std::ptr::{null, null_mut};
+
+use windows_sys::Win32::Devices::DeviceAndDriverInstallation::*;
+use windows_sys::Win32::Devices::HumanInterfaceDevice::*;
+use windows_sys::Win32::Foundation::{CloseHandle, GENERIC_READ, GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::Storage::FileSystem::*;
+use windows_sys::core::GUID;
+
+/// An open device handle, closed on drop.
+pub struct Handle(HANDLE);
+
+// A HANDLE is just an id the kernel looks up; any thread may use it.
+unsafe impl Send for Handle {}
+unsafe impl Sync for Handle {}
+
+impl Drop for Handle {
+    fn drop(&mut self) {
+        unsafe { CloseHandle(self.0) };
+    }
+}
+
+pub struct Interface {
+    pub path: Vec<u16>,
+    pub usage_page: u16,
+    pub input_len: usize,
+    pub feature_len: usize,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Access {
+    Query,
+    Read,
+    ReadWrite,
+}
+
+fn is_this_device(path: &[u16], tag: &str) -> bool {
+    String::from_utf16_lossy(path).to_lowercase().contains(tag)
+}
+
+/// Device paths of every present HID interface (NUL-terminated UTF-16).
+fn paths() -> Vec<Vec<u16>> {
+    let mut found = Vec::new();
+    unsafe {
+        let mut guid: GUID = zeroed();
+        HidD_GetHidGuid(&mut guid);
+        let set = SetupDiGetClassDevsW(&guid, null(), null_mut(), DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
+        if set as isize == -1 {
+            return found;
+        }
+        let mut index = 0;
+        loop {
+            let mut data: SP_DEVICE_INTERFACE_DATA = zeroed();
+            data.cbSize = size_of::<SP_DEVICE_INTERFACE_DATA>() as u32;
+            if SetupDiEnumDeviceInterfaces(set, null(), &guid, index, &mut data) == 0 {
+                break;
+            }
+            index += 1;
+            let mut need = 0u32;
+            SetupDiGetDeviceInterfaceDetailW(set, &data, null_mut(), 0, &mut need, null_mut());
+            // u64 elements keep the buffer aligned for the detail structure.
+            let mut buffer = vec![0u64; (need as usize).div_ceil(8).max(1)];
+            let detail = buffer.as_mut_ptr() as *mut SP_DEVICE_INTERFACE_DETAIL_DATA_W;
+            (*detail).cbSize = if cfg!(target_pointer_width = "64") { 8 } else { 6 };
+            if SetupDiGetDeviceInterfaceDetailW(set, &data, detail, need, null_mut(), null_mut()) != 0 {
+                let mut text = (&raw const (*detail).DevicePath) as *const u16;
+                let mut path = Vec::new();
+                while *text != 0 {
+                    path.push(*text);
+                    text = text.add(1);
+                }
+                path.push(0);
+                found.push(path);
+            }
+        }
+        SetupDiDestroyDeviceInfoList(set);
+    }
+    found
+}
+
+pub fn open(path: &[u16], access: Access) -> Option<Handle> {
+    let rights = match access {
+        Access::Query => 0,
+        Access::Read => GENERIC_READ,
+        Access::ReadWrite => GENERIC_READ | GENERIC_WRITE,
+    };
+    let handle = unsafe {
+        CreateFileW(
+            path.as_ptr(),
+            rights,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            null(),
+            OPEN_EXISTING,
+            0,
+            null_mut(),
+        )
+    };
+    (handle != INVALID_HANDLE_VALUE).then_some(Handle(handle))
+}
+
+/// Interfaces of one device, with usage page and report sizes.
+pub fn describe(vid: u16, pid: u16) -> Vec<Interface> {
+    let tag = format!("vid_{vid:04x}&pid_{pid:04x}");
+    let mut out = Vec::new();
+    for path in paths() {
+        if !is_this_device(&path, &tag) {
+            continue;
+        }
+        let Some(handle) = open(&path, Access::Query) else { continue };
+        let mut caps: HIDP_CAPS = unsafe { zeroed() };
+        unsafe {
+            let mut preparsed = 0isize;
+            if HidD_GetPreparsedData(handle.0, &mut preparsed) != 0 {
+                HidP_GetCaps(preparsed, &mut caps);
+                HidD_FreePreparsedData(preparsed);
+            }
+        }
+        out.push(Interface {
+            path,
+            usage_page: caps.UsagePage,
+            input_len: caps.InputReportByteLength as usize,
+            feature_len: caps.FeatureReportByteLength as usize,
+        });
+    }
+    out
+}
+
+pub fn set_feature(handle: &Handle, data: &[u8]) -> bool {
+    unsafe { HidD_SetFeature(handle.0, data.as_ptr().cast(), data.len() as u32) != 0 }
+}
+
+pub fn write(handle: &Handle, data: &[u8]) -> bool {
+    let mut written = 0u32;
+    unsafe { WriteFile(handle.0, data.as_ptr(), data.len() as u32, &mut written, null_mut()) != 0 }
+}
+
+/// Blocking input report read. `None` when the device goes away.
+pub fn read(handle: &Handle, length: usize) -> Option<Vec<u8>> {
+    let mut buffer = vec![0u8; length];
+    let mut count = 0u32;
+    if unsafe { ReadFile(handle.0, buffer.as_mut_ptr(), length as u32, &mut count, null_mut()) } == 0 {
+        return None;
+    }
+    buffer.truncate(count as usize);
+    Some(buffer)
+}
