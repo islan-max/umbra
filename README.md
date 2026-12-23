@@ -9,7 +9,7 @@ Um só lugar para configurar os periféricos no Windows, sem os programas de cad
 | Mouse Attack Shark V3 Pro | botões, DPI, macros, perfis, energia |
 | Teclado Pichau VirgoPro | teclas, sensibilidade, teclas avançadas, macros, luzes, backups |
 
-Um único executável de cerca de 5 MB, escrito em Rust, sem servidor e sem navegador à parte.
+Um único executável de cerca de 6 MB, escrito em Rust, sem servidor e sem navegador à parte.
 Usa o Microsoft Edge WebView2, que já vem no Windows 10 e 11.
 
 ## Usar
@@ -37,6 +37,8 @@ A `main` recebe apenas versões.
 
 Protocolo do mouse conferido com [attack-shark-x11-driver](https://github.com/HarukaYamamoto0/attack-shark-x11-driver) (MIT).
 Visualização 3D com [three.js](https://threejs.org) (MIT).
+Modelo 3D do mouse feito a partir de [Razer Basilisk V3](https://sketchfab.com/3d-models/razer-basilisk-v3-02ea1e3f51e34b59ab0140fb85a6b191),
+de thegraphicsgeek ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), com corpo e peças refeitos.
 
 ## Licença
 
