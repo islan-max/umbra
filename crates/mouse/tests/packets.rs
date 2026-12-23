@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 use umbra_core::hex;
 use umbra_mouse::protocol::*;
-use umbra_mouse::store::{defaults, reports};
+use umbra_mouse::store::{Store, defaults, reports};
 
 fn checksum_ok(report: &[u8], start: usize, end: usize) -> bool {
     ((report[end] as u32) << 8 | report[end + 1] as u32) == report[start..end].iter().map(|&b| b as u32).sum::<u32>() & 0xFFFF
@@ -78,9 +78,55 @@ fn buttons_report_with_a_keyboard_key() {
     let report = buttons_report(&b).unwrap();
     assert_eq!(report.len(), 59);
     assert_eq!(report[..6], [0x08, 0x3B, 0x01, 0x02, 0, 0]);
-    assert_eq!(report[12..15], [0x11, 0x00, 0x28]);
+    assert_eq!(report[15..18], [0x11, 0x00, 0x28]);
     assert_eq!(report[51..57], [0x0A, 0, 0, 0x09, 0, 0]);
     assert!(checksum_ok(&report, 3, 57));
+}
+
+#[test]
+fn default_buttons_match_the_vendor_factory_layout() {
+    let report = buttons_report(&buttons(&BUTTON_DEFAULTS)).unwrap();
+    let first: Vec<u8> = report[3..24].chunks(3).map(|slot| slot[0]).collect();
+    // left, right, middle, back, forward, dpi, led loop
+    assert_eq!(first, [0x02, 0x03, 0x04, 0x05, 0x06, 0x0D, 0x3C]);
+}
+
+#[test]
+fn macro_uses_the_number_of_its_button() {
+    let mut s = defaults();
+    s["buttons"][3] = json!({"action": "macro", "macro": "m"});
+    s["macros"] = json!([{"id": "m", "mode": "times", "events": [{"key": 4, "down": true, "delay": 10}]}]);
+    let all = reports(&s).unwrap();
+    let buttons = &all.iter().find(|(name, _)| name == "buttons").unwrap().1;
+    assert_eq!(buttons[15..18], [0x12, 0, 5]);
+    let (name, report) = all.last().unwrap();
+    assert_eq!((name.as_str(), macro_chunks(report)[0][2]), ("macro5", 5));
+}
+
+#[test]
+fn battery_comes_from_the_v6_only() {
+    assert_eq!(battery(&[0x03, 0x24, 0x41, 1, 75]), Some(75));
+    assert_eq!(battery(&[0x03, 0x24, 0x41, 2, 90]), Some(100)); // full, still plugged in
+    assert_eq!(battery(&[0x03, 0x24, 0x41, 1, 0]), None);
+    assert_eq!(battery(&[0x03, 0x24, 0x50, 0, 5]), None);
+    assert_eq!(battery(&[0x03, 0xE5, 0x40, 1, 75]), None); // V3 Pro on the same receiver
+}
+
+#[test]
+fn settings_confirmed_by_another_mouse_are_sent_again() {
+    let path = std::env::temp_dir().join(format!("umbra-mouse-{}.json", std::process::id()));
+    let saved = json!({
+        "profiles": [{"name": "Meu", "settings": defaults()}], "active": 0,
+        "applied": {"dpi": "00"}, "applied_settings": defaults(), "color": "black",
+    });
+    std::fs::write(&path, saved.to_string()).unwrap();
+    let mut store = Store::open(path.clone());
+    assert!(store.data.applied.is_empty() && store.data.applied_settings.is_none());
+    assert_eq!((store.current().name.as_str(), store.data.color.as_str()), ("Meu", "black"));
+    store.data.applied.insert("dpi".into(), "00".into());
+    store.save().unwrap();
+    assert_eq!(Store::open(path.clone()).data.applied.len(), 1);
+    std::fs::remove_file(path).unwrap();
 }
 
 #[test]
@@ -133,7 +179,7 @@ fn bootloader_report_is_refused() {
     assert!(ALLOWED_REPORTS.iter().all(|&id| allowed(&[id]).is_ok()));
 }
 
-// ---- the same bytes the Python version sent
+// ---- the same bytes the Python version sent, with the buttons in the V6 order
 
 fn golden() -> Value {
     serde_json::from_str(include_str!("../../../tests/golden/mouse.json")).unwrap()

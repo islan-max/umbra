@@ -501,7 +501,7 @@ function powerPanel(panel) {
       ${slider("deep_sleep", "Sono profundo", 1, 60, 1, minutes, "No sono profundo o mouse só volta com um clique.")}
     </div>
     <h3>Dock</h3>
-    <p class="sub">O LED da dock não passa pelo computador: toque no sensor dela para trocar a cor, ou segure o dedo para apagar.</p>`));
+    <p class="sub">O LED da dock não passa pelo computador: troque a cor no botão dela.</p>`));
   bindSliders(panel, { sleep: minutes, deep_sleep: minutes });
 }
 

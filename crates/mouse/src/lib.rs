@@ -1,4 +1,4 @@
-//! Attack Shark V3 Pro, through its 2.4 GHz receiver (1d57:fa60).
+//! Attack Shark V6, through its 2.4 GHz receiver (1d57:fa60).
 pub mod protocol;
 pub mod store;
 pub mod vendor;
@@ -93,13 +93,13 @@ impl Mouse {
 
     /// `03 <model> <event> <a> <b>`
     fn hear(&self, report: &[u8]) {
-        if report.len() < 5 || report[0] != 0x03 {
+        if report.len() < 5 || report[..2] != [0x03, protocol::MODEL] {
             return;
         }
         self.last_seen.store(self.born.elapsed().as_millis() as u64 + 1, Relaxed);
         let (event, a, b) = (report[2], report[3], report[4]);
-        if event == 0x40 && b <= 100 {
-            self.battery.store(b as i32, Relaxed);
+        if let Some(level) = protocol::battery(report) {
+            self.battery.store(level, Relaxed);
         } else if event == 0x50 && a == 0 && b as i32 == self.wanted_ack.load(Relaxed) {
             *self.ack.0.lock().unwrap() = true;
             self.ack.1.notify_all();

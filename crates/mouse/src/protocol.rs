@@ -1,4 +1,4 @@
-//! Packets for the Attack Shark V3 Pro (vendor model "ms_16", receiver 1d57:fa60).
+//! Packets for the Attack Shark V6 (vendor model "ms_17", receiver 1d57:fa60).
 //!
 //! Layouts were read from the vendor program installed on this PC and agree with
 //! the community documentation for the same receiver:
@@ -10,6 +10,8 @@
 use serde_json::Value;
 use umbra_core::Result;
 
+/// How the mouse names itself in every status message. The receiver is shared by other models.
+pub const MODEL: u8 = 0x24;
 pub const HANDSHAKE: [u8; 10] = [0x0C, 0x0A, 0x01, 0xFE, 0x01, 0xFE, 0, 0, 0, 0];
 pub const ALLOWED_REPORTS: [u8; 5] = [0x04, 0x05, 0x06, 0x08, 0x09];
 const POLLING: [(u32, u8); 4] = [(1000, 0x01), (500, 0x02), (250, 0x04), (125, 0x08)];
@@ -147,7 +149,7 @@ fn color(text: &str) -> Result<[u8; 3]> {
 }
 
 /// Sleep timers and debounce. The same report carries the lighting fields,
-/// which the V3 Pro ignores (it has no LED), so lighting mode is always off.
+/// which the vendor program leaves off on this mouse.
 pub fn power_report(sleep_min: f64, deep_sleep_min: i64, debounce_ms: i64, rgb: [u8; 3]) -> Result<Vec<u8>> {
     if !(0.5..=30.0).contains(&sleep_min) {
         return Err("sleep must be 0.5 to 30 minutes".into());
@@ -240,6 +242,10 @@ const ACTIONS: &[(&str, [u8; 3])] = &[
     ("screenshot", [0x11, 0x0A, 0x16]),
 ];
 pub const BUTTON_DEFAULTS: [&str; 6] = ["left", "right", "middle", "forward", "back", "dpi_cycle"];
+/// Number of each of those buttons inside the mouse, which counts the back side button before the front one.
+pub const BUTTON_NUMBERS: [u8; 6] = [1, 2, 3, 5, 4, 6];
+/// Factory function of button 7 (LED loop), which the vendor program sends but never shows.
+const LED_LOOP: [u8; 3] = [0x3C, 0, 0];
 
 fn action_slot(name: &str) -> Result<[u8; 3]> {
     ACTIONS
@@ -251,7 +257,7 @@ fn action_slot(name: &str) -> Result<[u8; 3]> {
 
 /// `buttons`: 6 objects `{action}`, `{action: "key", mods, key}` or `{action: "macro"}`.
 ///
-/// A macro button always points at macro slot (button index + 1).
+/// A macro button always points at the macro slot with its own button number.
 pub fn buttons_report(buttons: &[Value]) -> Result<Vec<u8>> {
     if buttons.len() != BUTTON_DEFAULTS.len() {
         return Err("exactly 6 buttons are required".into());
@@ -259,10 +265,13 @@ pub fn buttons_report(buttons: &[Value]) -> Result<Vec<u8>> {
     if !buttons.iter().any(|b| b["action"] == "left") {
         return Err("one button must stay as left click".into());
     }
-    let mut slots = Vec::with_capacity(18);
-    for (index, button) in buttons.iter().enumerate() {
+    let mut slots = [action_slot("off")?; 18];
+    slots[6] = LED_LOOP;
+    slots[16] = action_slot("scroll_down")?;
+    slots[17] = action_slot("scroll_up")?;
+    for (button, number) in buttons.iter().zip(BUTTON_NUMBERS) {
         let action = text(button, "action")?;
-        slots.push(match action {
+        slots[number as usize - 1] = match action {
             "key" => {
                 let mods = button.get("mods").and_then(Value::as_i64).unwrap_or(0);
                 let key = button.get("key").and_then(Value::as_i64).unwrap_or(0);
@@ -271,12 +280,10 @@ pub fn buttons_report(buttons: &[Value]) -> Result<Vec<u8>> {
                 }
                 [0x11, mods as u8, key as u8]
             }
-            "macro" => [0x12, 0, index as u8 + 1],
+            "macro" => [0x12, 0, number],
             other => action_slot(other)?,
-        });
+        };
     }
-    slots.extend([action_slot("off")?; 10]);
-    slots.extend([action_slot("scroll_down")?, action_slot("scroll_up")?]);
     let mut r = vec![0u8; 59];
     r[..3].copy_from_slice(&[0x08, 0x3B, 0x01]);
     for (i, slot) in slots.iter().enumerate() {
@@ -285,6 +292,17 @@ pub fn buttons_report(buttons: &[Value]) -> Result<Vec<u8>> {
     let sum = checksum(&r[3..57]);
     r[57..59].copy_from_slice(&sum);
     Ok(r)
+}
+
+// ---------------------------------------------------------------- status
+
+/// Battery percentage in a status message `03 <model> <event> <a> <b>`, if it carries one.
+pub fn battery(report: &[u8]) -> Option<i32> {
+    match *report {
+        [0x03, MODEL, 0x41, 2, ..] => Some(100), // plugged in and full
+        [0x03, MODEL, 0x41, _, level @ 1..=100, ..] => Some(level.into()),
+        _ => None,
+    }
 }
 
 // ---------------------------------------------------------------- macros
