@@ -236,10 +236,12 @@ impl Controller {
         // Read again: the keyboard changes this by itself.
         let keys = self.link.read(GET_KEYS, self.data(&g)["keys"].len())?;
         g.data.as_mut().expect("connected").insert("keys", keys.clone());
-        let Some(fixed) = codec::undo_mac_swap(&keys) else {
+        let Some(steps) = codec::undo_mac_swap(&keys) else {
             return Ok(false);
         };
-        self.put(&mut g, "keys", fixed)?;
+        for step in steps {
+            self.put(&mut g, "keys", step)?;
+        }
         Ok(true)
     }
 

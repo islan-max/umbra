@@ -468,4 +468,16 @@ fn mac_mode_swap_is_undone_with_the_combination_codes() {
     assert_eq!(stored[69 * 3..70 * 3], [0x70, 0x40, 0]);
     assert_eq!(key_action([0x70, 0x08, 0]), key_action([0x10, 0x08, 0]));
     assert!(!controller.undo_mac_swap().unwrap());
+
+    // Unplugged between the two writes: both keys were left neutral.
+    let mut keys = stored;
+    for slot in [61, 62] {
+        keys[slot * 3..slot * 3 + 3].copy_from_slice(&[0x10, 0, 0x65]);
+    }
+    fake.memory.lock().unwrap().insert(GET_KEYS, keys);
+    assert!(controller.undo_mac_swap().unwrap());
+    assert_eq!(
+        fake.memory.lock().unwrap()[&GET_KEYS][61 * 3..63 * 3],
+        [0x70, 0x08, 0, 0x70, 0x04, 0]
+    );
 }

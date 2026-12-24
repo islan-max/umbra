@@ -335,26 +335,37 @@ pub fn key_bytes(action: &Action) -> Result<[u8; 3]> {
     }
 }
 
-/// The keymap with Windows and Alt back in place, if the firmware's Mac mode swapped them.
+/// The two keymaps to write, in order, to put Windows and Alt back after the firmware's Mac
+/// mode swapped them. `None` when there is nothing to repair.
 ///
-/// In that mode the keyboard drops writes of a plain Alt or Windows key, so the combination
-/// form is written instead.
-pub fn undo_mac_swap(keys: &[u8]) -> Option<Vec<u8>> {
+/// Seen on the device: after the swap the keyboard drops writes of a plain Alt or Windows key,
+/// and depending on what a key holds it scrambles them. It does store the combination form,
+/// which types the same, over a neutral key.
+pub fn undo_mac_swap(keys: &[u8]) -> Option<[Vec<u8>; 2]> {
+    const MENU: [u8; 3] = [KB, 0, 0x65];
     // Positions of the Windows, Alt and Alt Gr keys in the keymap.
     let [win, alt, alt_gr] = [61, 62, 69].map(|slot| slot * 3..slot * 3 + 3);
-    if keys.get(win.clone())? != [KB, 0x04, 0] || keys.get(alt.clone())? != [KB, 0x08, 0] {
+    let found = [keys.get(win.clone())?, keys.get(alt.clone())?];
+    let broken = [
+        [[KB, 0x04, 0], [KB, 0x08, 0]], // swapped
+        [[KB, 0, 0x08], [KB, 0, 0x04]], // scrambled into the letters E and A
+        [MENU, MENU],                   // a repair that was interrupted
+    ];
+    if !broken.iter().any(|[w, a]| found[0] == w && found[1] == a) {
         return None;
     }
     let mut fixed = keys.to_vec();
-    fixed[win].copy_from_slice(&[COMBO, 0x08, 0]);
-    fixed[alt].copy_from_slice(&[COMBO, 0x04, 0]);
     if keys.get(alt_gr.clone())? == [KB, 0x80, 0] {
         fixed[alt_gr].copy_from_slice(&[COMBO, 0x40, 0]);
     }
-    Some(fixed)
+    let mut neutral = fixed.clone();
+    neutral[win.clone()].copy_from_slice(&MENU);
+    neutral[alt.clone()].copy_from_slice(&MENU);
+    fixed[win].copy_from_slice(&[COMBO, 0x08, 0]);
+    fixed[alt].copy_from_slice(&[COMBO, 0x04, 0]);
+    Some([neutral, fixed])
 }
 
-/// The 3 stored bytes as an action.
 pub fn key_action(raw: [u8; 3]) -> Action {
     let catalog = catalog();
     let [type_, b1, b2] = raw;
