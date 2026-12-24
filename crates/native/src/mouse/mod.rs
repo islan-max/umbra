@@ -80,6 +80,13 @@ const ROWS: [f32; 3] = [0.20, 0.50, 0.78];
 /// How far the labels are from each other, for each point of height: the mouse grows with it.
 const SPREAD: f32 = 1.4;
 
+/// Where each button is in the picture, and whether something covers it. Finding it takes a while.
+struct Dots {
+    view: View,
+    aspect: f32,
+    places: [([f32; 2], bool); 6],
+}
+
 pub struct Page {
     /// Read from the file when the page is first seen.
     model: Option<Rc<Model>>,
@@ -87,6 +94,7 @@ pub struct Page {
     /// When the camera started going to another view, and from where.
     trip: Option<(f64, View)>,
     zoom: f32,
+    dots: Option<Dots>,
     selected: Option<usize>,
     /// The section in the last picture.
     section: usize,
@@ -100,6 +108,7 @@ impl Default for Page {
             view: HOME,
             trip: None,
             zoom: 1.0,
+            dots: None,
             selected: None,
             section: 0,
             edit: Edit::default(),
@@ -212,11 +221,15 @@ impl Page {
         };
         let camera = Camera::new(&view, model.middle, aspect);
         let parts = BUTTONS.map(|(_, part, _)| model.part(part).expect(part));
-        let dots: [(Pos2, bool); 6] = std::array::from_fn(|button| {
-            let point = model.point(&format!("anchor_{button}")).expect("anchor");
-            let [x, y] = camera.project(point);
-            (area.lerp_inside(vec2(x, y)), model.covers(&camera, point, parts[button]))
-        });
+        if self.dots.as_ref().is_none_or(|dots| (dots.view, dots.aspect) != (view, aspect)) {
+            let places = std::array::from_fn(|button| {
+                let point = model.point(&format!("anchor_{button}")).expect("anchor");
+                (camera.project(point), model.covers(&camera, point, parts[button]))
+            });
+            self.dots = Some(Dots { view, aspect, places });
+        }
+        let dots = self.dots.as_ref().expect("found above").places;
+        let dots = dots.map(|([x, y], hidden)| (area.lerp_inside(vec2(x, y)), hidden));
 
         // What is under the pointer: the dot of a button, or the button itself.
         let mut pointed = None;
