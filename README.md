@@ -6,7 +6,7 @@ Um só lugar para configurar os periféricos no Windows, sem os programas de cad
 
 | Dispositivo | Situação |
 | --- | --- |
-| Mouse Attack Shark V3 Pro | botões, DPI, macros, perfis, energia |
+| Mouse Attack Shark V6 | botões, DPI, macros, perfis, energia |
 | Teclado Pichau VirgoPro | teclas, sensibilidade, teclas avançadas, macros, luzes, backups |
 
 Um único executável de cerca de 5 MB, escrito em Rust, sem servidor e sem navegador à parte.

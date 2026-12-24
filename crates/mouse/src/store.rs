@@ -61,9 +61,10 @@ pub fn reports(settings: &Value) -> Result<Vec<(String, Vec<u8>)>> {
         let found = macros.iter().find(|m| m.get("id") == wanted && wanted.is_some());
         let m = found.ok_or("a button points to a macro that does not exist")?;
         let repeat = m.get("repeat").and_then(Value::as_f64).unwrap_or(1.0);
+        let number = protocol::BUTTON_NUMBERS[index];
         out.push((
-            format!("macro{}", index + 1),
-            protocol::macro_report(index as u8 + 1, text(m, "mode")?, repeat, list(m, "events")?)?,
+            format!("macro{number}"),
+            protocol::macro_report(number, text(m, "mode")?, repeat, list(m, "events")?)?,
         ));
     }
     Ok(out)
@@ -85,6 +86,9 @@ pub struct Data {
     pub applied_settings: Option<Value>,
     #[serde(default = "white")]
     pub color: String,
+    /// Mouse that confirmed `applied`.
+    #[serde(default)]
+    pub model: u8,
 }
 
 fn white() -> String {
@@ -99,7 +103,12 @@ pub struct Store {
 impl Store {
     pub fn open(path: PathBuf) -> Self {
         let saved = fs::read(&path).ok().and_then(|bytes| serde_json::from_slice::<Data>(&bytes).ok());
-        let data = saved.filter(|d| d.active < d.profiles.len()).unwrap_or_else(first_run);
+        let mut data = saved.filter(|d| d.active < d.profiles.len()).unwrap_or_else(first_run);
+        if data.model != protocol::MODEL {
+            data.applied.clear(); // this mouse has not received any of it
+            data.applied_settings = None;
+            data.model = protocol::MODEL;
+        }
         Self { path, data }
     }
 
@@ -159,5 +168,6 @@ fn first_run() -> Data {
         applied,
         applied_settings: imported,
         color: white(),
+        model: protocol::MODEL,
     }
 }
