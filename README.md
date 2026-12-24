@@ -30,6 +30,9 @@ cargo test --workspace
 Cada aparelho é um crate que implementa `Module` (`crates/core`); o app (`crates/app`) só abre a janela e roteia.
 A interface fica em `web/` e é embutida no executável.
 
+A nova interface, sem WebView2, está em `crates/native`. Por enquanto ela tem a janela, o menu e o estado do mouse
+e do teclado: `cargo build --release -p umbra-native`, em `target\release\umbra-nativa.exe`.
+
 Cada mudança começa em uma issue, é feita em uma branch a partir de `develop` e entra por pull request.
 A `main` recebe apenas versões.
 
@@ -37,6 +40,7 @@ A `main` recebe apenas versões.
 
 Protocolo do mouse conferido com [attack-shark-x11-driver](https://github.com/HarukaYamamoto0/attack-shark-x11-driver) (MIT).
 Visualização 3D com [three.js](https://threejs.org) (MIT).
+Interface nativa com [egui](https://github.com/emilk/egui) (MIT ou Apache 2.0).
 
 ## Licença
 

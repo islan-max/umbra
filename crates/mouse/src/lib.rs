@@ -4,12 +4,12 @@ pub mod store;
 pub mod vendor;
 
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering::Relaxed};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread::{sleep, spawn};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use umbra_core::{Module, Reply, Result, data_dir, hex};
+use umbra_core::{Module, Notify, Reply, Result, data_dir, hex};
 use umbra_hid::{Access, Handle, Interface, describe, open, read, set_feature};
 
 const VID: u16 = 0x1D57;
@@ -25,6 +25,7 @@ pub struct Mouse {
     wanted_ack: AtomicI32,
     ack: (Mutex<bool>, Condvar),
     write_lock: Mutex<()>,
+    notify: OnceLock<Notify>,
 }
 
 fn interface(usage_page: u16) -> Option<Interface> {
@@ -47,6 +48,7 @@ impl Mouse {
             wanted_ack: AtomicI32::new(NO_ACK),
             ack: (Mutex::new(false), Condvar::new()),
             write_lock: Mutex::new(()),
+            notify: OnceLock::new(),
         });
         let listener = mouse.clone();
         spawn(move || listener.listen());
@@ -77,6 +79,7 @@ impl Mouse {
                 continue;
             };
             self.plugged.store(true, Relaxed);
+            self.changed();
             while let Some(report) = read(&handle, length) {
                 self.hear(&report);
             }
@@ -87,8 +90,16 @@ impl Mouse {
     }
 
     fn lost(&self) {
-        self.plugged.store(false, Relaxed);
         self.battery.store(-1, Relaxed);
+        if self.plugged.swap(false, Relaxed) {
+            self.changed();
+        }
+    }
+
+    fn changed(&self) {
+        if let Some(notify) = self.notify.get() {
+            notify();
+        }
     }
 
     /// `03 <model> <event> <a> <b>`
@@ -96,6 +107,7 @@ impl Mouse {
         if report.len() < 5 || report[0] != 0x03 {
             return;
         }
+        let before = (self.awake(), self.battery());
         self.last_seen.store(self.born.elapsed().as_millis() as u64 + 1, Relaxed);
         let (event, a, b) = (report[2], report[3], report[4]);
         if event == 0x40 && b <= 100 {
@@ -103,6 +115,9 @@ impl Mouse {
         } else if event == 0x50 && a == 0 && b as i32 == self.wanted_ack.load(Relaxed) {
             *self.ack.0.lock().unwrap() = true;
             self.ack.1.notify_all();
+        }
+        if before != (self.awake(), self.battery()) {
+            self.changed();
         }
     }
 
@@ -242,6 +257,10 @@ impl Default for Panel {
 }
 
 impl Module for Panel {
+    fn on_change(&self, notify: Notify) {
+        let _ = self.mouse.notify.set(notify);
+    }
+
     fn handle(&self, method: &str, path: &str, body: &[u8]) -> Reply {
         if method == "GET" && path == "api/state" {
             return Reply::ok(self.snapshot());

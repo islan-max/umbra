@@ -1,0 +1,329 @@
+//! Everything on the screen.
+use egui::{Align2, Color32, CornerRadius, Id, Painter, Rect, Response, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+
+use crate::devices::{Light, Status, Statuses};
+use crate::theme::*;
+
+pub struct Device {
+    kind: &'static str,
+    name: &'static str,
+    icon: &'static str,
+    sections: &'static [(&'static str, &'static str)],
+}
+
+pub const DEVICES: [Device; 3] = [
+    Device {
+        kind: "Mouse",
+        name: "Attack Shark V6",
+        icon: "\u{E962}",
+        sections: &[
+            ("Botões", "\u{E7C9}"),
+            ("DPI", "\u{F272}"),
+            ("Desempenho", "\u{E945}"),
+            ("Energia", "\u{E83F}"),
+            ("Macros", "\u{E768}"),
+            ("Perfis", "\u{E77B}"),
+        ],
+    },
+    Device {
+        kind: "Teclado",
+        name: "Pichau VirgoPro",
+        icon: "\u{E765}",
+        sections: &[
+            ("Teclas", "\u{E92E}"),
+            ("Sensibilidade", "\u{E9E9}"),
+            ("Avançadas", "\u{E945}"),
+            ("Macros", "\u{E768}"),
+            ("Luzes", "\u{E706}"),
+            ("Ajustes", "\u{E713}"),
+        ],
+    },
+    Device {
+        kind: "Controle",
+        name: "Controle de PS4",
+        icon: "\u{E7FC}",
+        sections: &[],
+    },
+];
+
+pub struct State {
+    /// `None` is the first screen.
+    device: Option<usize>,
+    section: usize,
+    pub statuses: Statuses,
+    pub accent: Color32,
+}
+
+impl State {
+    pub fn new() -> Self {
+        Self {
+            device: None,
+            section: 0,
+            statuses: Statuses::default(),
+            accent: accent(),
+        }
+    }
+
+    fn open(&mut self, device: Option<usize>) {
+        (self.device, self.section) = (device, 0);
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum After {
+    Nothing,
+    Minimize,
+    Maximize,
+    Close,
+}
+
+fn round(radius: f32) -> CornerRadius {
+    CornerRadius::same(radius as u8)
+}
+
+fn hover(ui: &Ui, response: &Response) -> f32 {
+    ui.animate_bool_with_time(response.id, response.hovered(), 0.12)
+}
+
+pub fn draw(ui: &mut Ui, state: &mut State, maximized: bool) -> After {
+    let radius = if maximized { 0.0 } else { RADIUS };
+    let window = ui.ctx().content_rect();
+    let p = ui.painter().clone();
+    p.rect(window, round(radius), WINDOW, Stroke::new(1.0, WINDOW_BORDER), StrokeKind::Inside);
+    p.text(
+        pos2(window.center().x, window.top() + 21.0),
+        Align2::CENTER_CENTER,
+        "Umbra",
+        semibold(14.0),
+        TEXT,
+    );
+    let sheet = Rect::from_min_max(window.min + vec2(EDGE, TOP), window.max - vec2(MENU, EDGE));
+    p.rect_filled(sheet, round((radius - EDGE).max(10.0)), SHEET);
+
+    menu(ui, state, Rect::from_min_max(pos2(sheet.right(), window.top()), window.max));
+    match state.device {
+        None => home(ui, state, sheet),
+        Some(device) => section(&p, state, &DEVICES[device], sheet),
+    }
+    dots(ui, window)
+}
+
+fn dots(ui: &mut Ui, window: Rect) -> After {
+    let mut after = After::Nothing;
+    for (i, (color, action)) in [(YELLOW, After::Minimize), (GREEN, After::Maximize), (RED, After::Close)]
+        .into_iter()
+        .enumerate()
+    {
+        let area = Rect::from_min_size(pos2(window.right() - DOTS + 22.0 * i as f32, window.top() + 10.0), vec2(22.0, 22.0));
+        let dot = ui.interact(area, Id::new(("dot", i)), Sense::click());
+        let grown = hover(ui, &dot);
+        let size = 6.5 * (1.0 + 0.2 * grown);
+        for step in 1..=5 {
+            ui.painter()
+                .circle_filled(area.center(), size + step as f32 * 0.7, color.gamma_multiply(0.04 * grown));
+        }
+        ui.painter().circle_filled(area.center(), size, color);
+        if dot.clicked() {
+            after = action;
+        }
+    }
+    after
+}
+
+fn light(p: &Painter, at: egui::Pos2, status: &Status) {
+    let color = match status.light {
+        Light::On => GREEN,
+        Light::Idle => YELLOW,
+        Light::Off => GRAY,
+    };
+    p.circle_filled(at, 3.5, color);
+}
+
+fn heading(p: &Painter, sheet: Rect, title: &str, about: &str) {
+    p.text(sheet.min + vec2(PAD, 30.0), Align2::LEFT_CENTER, title, semibold(22.0), TEXT);
+    p.text(sheet.min + vec2(PAD, 56.0), Align2::LEFT_CENTER, about, text(13.0), DIM);
+}
+
+fn menu(ui: &mut Ui, state: &mut State, side: Rect) {
+    let p = ui.painter().clone();
+    let x = side.left() + 18.0;
+    let mut y = side.top() + TOP;
+    match state.device {
+        None => {
+            p.text(pos2(x, y + 22.0), Align2::LEFT_CENTER, "Umbra", semibold(14.0), TEXT);
+            let version = concat!("Versão ", env!("CARGO_PKG_VERSION"));
+            p.text(pos2(x, y + 46.0), Align2::LEFT_CENTER, version, text(12.5), DIM);
+        }
+        Some(device) => {
+            let status = &state.statuses[device];
+            p.text(pos2(x, y + 22.0), Align2::LEFT_CENTER, DEVICES[device].name, semibold(14.0), TEXT);
+            light(&p, pos2(x + 4.0, y + 46.0), status);
+            let about = match status.battery {
+                Some(level) if status.light == Light::On => format!("{} · {level}%", status.text),
+                _ => status.text.into(),
+            };
+            p.text(pos2(x + 14.0, y + 46.0), Align2::LEFT_CENTER, about, text(12.5), DIM);
+        }
+    }
+    y += 66.0;
+
+    let accent = state.accent;
+    let line = |y: &mut f32| {
+        p.rect_filled(
+            Rect::from_min_size(pos2(x, *y + 8.0), vec2(side.width() - 34.0, 1.0)),
+            0,
+            WINDOW_LINE,
+        );
+        *y += 17.0;
+    };
+    let item = |ui: &Ui, y: &mut f32, label: &str, glyph: &str, on: bool| {
+        let area = Rect::from_min_size(pos2(side.left() + 8.0, *y), vec2(side.width() - 16.0, 30.0));
+        *y += 30.0;
+        let row = ui.interact(area, Id::new(("menu", area.top() as i32)), Sense::click());
+        let (hot, chosen) = (hover(ui, &row), if on { 1.0 } else { 0.0 });
+        let color = if on { TEXT } else { DIM.lerp_to_gamma(TEXT, hot * 0.6) };
+        p.rect_filled(
+            area.shrink2(vec2(0.0, 1.0)),
+            7,
+            WINDOW_SELECTED.gamma_multiply(f32::max(chosen, hot * 0.7)),
+        );
+        let middle = area.center().y;
+        p.text(
+            pos2(x + 9.0, middle),
+            Align2::CENTER_CENTER,
+            glyph,
+            icon(16.0),
+            if on { accent } else { color },
+        );
+        let font = if on { semibold(14.0) } else { text(14.0) };
+        p.text(pos2(x + 28.0, middle), Align2::LEFT_CENTER, label, font, color);
+        row.clicked()
+    };
+
+    line(&mut y);
+    let mut open = None;
+    if item(ui, &mut y, "Início", "\u{E80F}", state.device.is_none()) {
+        open = Some(None);
+    }
+    for (i, device) in DEVICES.iter().enumerate() {
+        if item(ui, &mut y, device.kind, device.icon, state.device == Some(i)) {
+            open = Some(Some(i));
+        }
+    }
+    let sections = state.device.map_or(&[][..], |device| DEVICES[device].sections);
+    if !sections.is_empty() {
+        line(&mut y);
+    }
+    for (i, (label, glyph)) in sections.iter().enumerate() {
+        if item(ui, &mut y, label, glyph, state.section == i) {
+            state.section = i;
+        }
+    }
+    if let Some(device) = open {
+        state.open(device);
+    }
+}
+
+fn home(ui: &mut Ui, state: &mut State, sheet: Rect) {
+    let p = ui.painter().clone();
+    heading(&p, sheet, "Seus aparelhos", "Escolha um para configurar");
+    let gap = 14.0;
+    let count = DEVICES.len() as f32;
+    let width = ((sheet.width() - 2.0 * PAD - gap * (count - 1.0)) / count).min(320.0);
+    for (i, device) in DEVICES.iter().enumerate() {
+        let at = sheet.min + vec2(PAD + (width + gap) * i as f32, 88.0);
+        let card = Rect::from_min_size(at, vec2(width, 190.0));
+        let response = ui.interact(card, Id::new(("card", i)), Sense::click());
+        let fill = CARD.lerp_to_gamma(CARD_HOVER, hover(ui, &response));
+        p.rect(card, 14, fill, Stroke::new(1.0, BORDER), StrokeKind::Inside);
+        let (left, bottom) = (card.left() + 20.0, card.bottom() - 24.0);
+        p.text(
+            pos2(left, card.top() + 40.0),
+            Align2::LEFT_CENTER,
+            device.icon,
+            icon(34.0),
+            state.accent,
+        );
+        p.text(
+            pos2(left, card.top() + 90.0),
+            Align2::LEFT_CENTER,
+            device.kind,
+            semibold(16.0),
+            TEXT,
+        );
+        p.text(pos2(left, card.top() + 113.0), Align2::LEFT_CENTER, device.name, text(13.0), DIM);
+        let status = &state.statuses[i];
+        light(&p, pos2(left + 4.0, bottom), status);
+        p.text(pos2(left + 14.0, bottom), Align2::LEFT_CENTER, status.text, text(12.5), DIM);
+        if let Some(level) = status.battery {
+            let right = pos2(card.right() - 20.0, bottom);
+            p.text(right, Align2::RIGHT_CENTER, format!("{level}%"), semibold(13.0), TEXT);
+        }
+        if response.clicked() {
+            state.open(Some(i));
+        }
+    }
+}
+
+fn section(p: &Painter, state: &State, device: &Device, sheet: Rect) {
+    let (title, glyph) = device.sections.get(state.section).copied().unwrap_or((device.kind, device.icon));
+    heading(p, sheet, title, device.name);
+    let (what, how) = if device.sections.is_empty() {
+        ("O Umbra ainda não configura o controle", "Ele entra depois do mouse e do teclado")
+    } else {
+        ("Esta parte ainda não chegou aqui", "Por enquanto, ela fica no Umbra atual")
+    };
+    let middle = sheet.center();
+    p.text(middle - vec2(0.0, 42.0), Align2::CENTER_CENTER, glyph, icon(34.0), GRAY);
+    p.text(middle + vec2(0.0, 6.0), Align2::CENTER_CENTER, what, semibold(15.0), TEXT);
+    p.text(middle + vec2(0.0, 30.0), Align2::CENTER_CENTER, how, text(13.0), DIM);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{Event, PointerButton, Pos2, RawInput};
+
+    fn click(egui: &egui::Context, state: &mut State, pos: Pos2) -> After {
+        let button = |pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let mut result = After::Nothing;
+        for events in [vec![Event::PointerMoved(pos)], vec![button(true)], vec![button(false)]] {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1180.0, 740.0))),
+                events,
+                ..Default::default()
+            };
+            let _ = egui.run_ui(input, |root| {
+                let after = draw(root, state, false);
+                if after != After::Nothing {
+                    result = after;
+                }
+            });
+        }
+        result
+    }
+
+    #[test]
+    fn menu_cards_and_dots_answer_to_clicks() {
+        let egui = egui::Context::default();
+        fonts(&egui).unwrap();
+        let mut state = State::new();
+        click(&egui, &mut state, pos2(1080.0, 168.0));
+        assert_eq!((state.device, state.section), (Some(0), 0));
+        click(&egui, &mut state, pos2(1080.0, 305.0));
+        assert_eq!((state.device, state.section), (Some(0), 1));
+        click(&egui, &mut state, pos2(1080.0, 198.0));
+        assert_eq!((state.device, state.section), (Some(1), 0));
+        click(&egui, &mut state, pos2(1080.0, 138.0));
+        assert_eq!(state.device, None);
+        click(&egui, &mut state, pos2(500.0, 200.0));
+        assert_eq!(state.device, Some(1));
+        assert!(click(&egui, &mut state, pos2(1111.0, 21.0)) == After::Minimize);
+        assert!(click(&egui, &mut state, pos2(1155.0, 21.0)) == After::Close);
+    }
+}

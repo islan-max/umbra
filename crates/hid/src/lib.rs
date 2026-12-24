@@ -1,4 +1,5 @@
 //! Minimal Windows HID access.
+use std::ffi::c_void;
 use std::mem::{size_of, zeroed};
 use std::ptr::{null, null_mut};
 
@@ -124,6 +125,46 @@ pub fn describe(vid: u16, pid: u16) -> Vec<Interface> {
         });
     }
     out
+}
+
+/// Windows calls `notify` whenever a HID device is plugged in or taken out, until this is dropped.
+pub struct Watch {
+    handle: HCMNOTIFICATION,
+    _notify: Box<Notify>,
+}
+
+type Notify = Box<dyn Fn() + Send + Sync>;
+
+unsafe extern "system" fn plugged_or_not(
+    _: HCMNOTIFICATION,
+    context: *const c_void,
+    _: CM_NOTIFY_ACTION,
+    _: *const CM_NOTIFY_EVENT_DATA,
+    _: u32,
+) -> u32 {
+    let notify = unsafe { &*(context as *const Notify) };
+    notify();
+    0 // ERROR_SUCCESS
+}
+
+pub fn watch(notify: Notify) -> Option<Watch> {
+    let notify = Box::new(notify);
+    let mut handle = null_mut();
+    let result = unsafe {
+        let mut filter: CM_NOTIFY_FILTER = zeroed();
+        filter.cbSize = size_of::<CM_NOTIFY_FILTER>() as u32;
+        filter.FilterType = CM_NOTIFY_FILTER_TYPE_DEVICEINTERFACE;
+        HidD_GetHidGuid(&mut filter.u.DeviceInterface.ClassGuid);
+        CM_Register_Notification(&filter, (&raw const *notify).cast(), Some(plugged_or_not), &mut handle)
+    };
+    (result == CR_SUCCESS).then_some(Watch { handle, _notify: notify })
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        // Waits for a running call to finish, so `notify` is never used after this.
+        unsafe { CM_Unregister_Notification(self.handle) };
+    }
 }
 
 pub fn set_feature(handle: &Handle, data: &[u8]) -> bool {
