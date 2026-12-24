@@ -43,8 +43,8 @@ const LABEL: egui::Vec2 = vec2(148.0, 46.0);
 /// Buttons with the label on the left and on the right, from top to bottom.
 const SIDES: [[usize; 3]; 2] = [[0, 3, 4], [1, 2, 5]];
 const ROWS: [f32; 3] = [0.20, 0.50, 0.78];
-/// Farthest the labels are from each other.
-const SPREAD: f32 = 820.0;
+/// How far the labels are from each other, for each point of height: the mouse grows with it.
+const SPREAD: f32 = 1.4;
 
 pub struct Page {
     /// Read from the file when the page is first seen.
@@ -169,7 +169,7 @@ impl Page {
 
         stage::place(&p, area);
         for (side, buttons) in SIDES.into_iter().enumerate() {
-            let reach = (area.width().min(SPREAD) - LABEL.x) / 2.0 - EDGE;
+            let reach = (area.width().min(area.height() * SPREAD) - LABEL.x) / 2.0 - EDGE;
             let x = area.center().x + if side == 0 { -reach } else { reach };
             for (button, row) in buttons.into_iter().zip(ROWS) {
                 let card = Rect::from_center_size(pos2(x, area.top() + area.height() * row), LABEL).round_to_pixels(scale);

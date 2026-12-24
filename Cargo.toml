@@ -28,3 +28,7 @@ lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# Finding what is under the pointer runs on every frame.
+[profile.release.package.umbra-gfx]
+opt-level = 3

@@ -167,24 +167,24 @@ impl Model {
     /// The part at a place of the picture.
     pub fn pick(&self, camera: &Camera, at: [f32; 2]) -> Option<usize> {
         let (eye, ahead) = camera.ray(at);
-        self.hit(eye, ahead).map(|(part, _)| part)
+        self.hit(eye, ahead, f32::MAX).map(|(part, _)| part)
     }
 
     /// If other parts are in front of this point, which belongs to `part`.
     pub fn covers(&self, camera: &Camera, point: Vec3, part: usize) -> bool {
         let eye = camera.eye_inside();
         let way = sub(point, eye);
-        self.hit(eye, unit(way))
-            .is_some_and(|(found, distance)| found != part && distance < dot(way, way).sqrt() - 0.7)
+        self.hit(eye, unit(way), dot(way, way).sqrt() - 0.7)
+            .is_some_and(|(found, _)| found != part)
     }
 
-    /// The first part on the way, and how far it is.
-    fn hit(&self, eye: Vec3, ahead: Vec3) -> Option<(usize, f32)> {
+    /// The first part on the way, up to a distance, and how far it is.
+    fn hit(&self, eye: Vec3, ahead: Vec3, reach: f32) -> Option<(usize, f32)> {
         let mut first: Option<(usize, f32)> = None;
         let inverse = ahead.map(|x| 1.0 / x);
         for (index, part) in self.parts.iter().enumerate() {
             for (group, [low, high]) in part.groups.iter().enumerate() {
-                let limit = first.map_or(f32::MAX, |(_, distance)| distance);
+                let limit = first.map_or(reach, |(_, distance)| distance);
                 let (mut near, mut far) = (0.0f32, limit);
                 for k in 0..3 {
                     let (a, b) = ((low[k] - eye[k]) * inverse[k], (high[k] - eye[k]) * inverse[k]);
@@ -198,7 +198,7 @@ impl Model {
                 for i in (start..(start + GROUP * 3).min(part.count)).step_by(3) {
                     let corners = [0, 1, 2].map(|k| part.corner(self.data, i + k));
                     if let Some(distance) = crossing(eye, ahead, corners)
-                        && first.is_none_or(|(_, best)| distance < best)
+                        && distance < first.map_or(reach, |(_, best)| best)
                     {
                         first = Some((index, distance));
                     }
