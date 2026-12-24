@@ -1,7 +1,8 @@
 //! Measures, colors and fonts, in the shape of the Kraken settings panel.
 use std::sync::Arc;
 
-use egui::{Color32, FontData, FontDefinitions, FontFamily, FontId};
+use egui::style::{ScrollStyle, TextCursorStyle};
+use egui::{Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Stroke, TextStyle, Vec2};
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_BINARY, RegGetValueW};
 use windows::core::w;
 
@@ -27,6 +28,9 @@ pub const SHEET: Color32 = Color32::BLACK;
 pub const CARD: Color32 = hex(0x0E0E0F);
 pub const CARD_HOVER: Color32 = hex(0x18181A);
 pub const BORDER: Color32 = hex(0x29292B);
+pub const LINE: Color32 = hex(0x1F1F21);
+/// Text over the accent color.
+pub const ON_ACCENT: Color32 = hex(0x0B0B0C);
 
 pub const TEXT: Color32 = hex(0xEDEDED);
 pub const DIM: Color32 = hex(0xA2A2A4);
@@ -53,6 +57,45 @@ pub fn accent() -> Color32 {
         return hex(0x4CC2FF);
     }
     Color32::from_rgb(shades[4], shades[5], shades[6])
+}
+
+/// The look of what egui draws by itself: text fields, numbers and scroll bars.
+pub fn style(egui: &egui::Context, accent: Color32) {
+    egui.all_styles_mut(|style| {
+        style.text_styles.insert(TextStyle::Body, text(13.5));
+        style.text_styles.insert(TextStyle::Button, text(13.5));
+        style.spacing.item_spacing = Vec2::ZERO;
+        style.spacing.scroll = ScrollStyle {
+            bar_width: 6.0,
+            ..ScrollStyle::floating()
+        };
+        let visuals = &mut style.visuals;
+        // Where the pieces of the screen find the accent color.
+        visuals.hyperlink_color = accent;
+        visuals.extreme_bg_color = CARD;
+        visuals.selection.bg_fill = accent.gamma_multiply(0.35);
+        visuals.selection.stroke = Stroke::new(1.0, accent);
+        visuals.text_cursor = TextCursorStyle {
+            stroke: Stroke::new(1.5, accent),
+            ..Default::default()
+        };
+        let widgets = &mut visuals.widgets;
+        for (state, fill, border) in [
+            (&mut widgets.inactive, CARD, BORDER),
+            (&mut widgets.hovered, CARD_HOVER, GRAY),
+            (&mut widgets.active, CARD_HOVER, accent),
+        ] {
+            (state.bg_fill, state.weak_bg_fill) = (fill, fill);
+            state.bg_stroke = Stroke::new(1.0, border);
+            state.fg_stroke = Stroke::new(1.0, TEXT);
+            state.corner_radius = CornerRadius::same(7);
+            state.expansion = 0.0;
+        }
+        // The handle of the scroll bars.
+        widgets.inactive.bg_fill = BORDER;
+        widgets.hovered.bg_fill = GRAY;
+        widgets.active.bg_fill = GRAY;
+    });
 }
 
 /// The fonts of Windows itself; nothing is embedded.

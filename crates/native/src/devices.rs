@@ -1,12 +1,14 @@
 //! The devices, on a thread of their own: the screen never waits for them.
+use std::sync::Arc;
 use std::sync::mpsc::channel;
 use std::thread::spawn;
 use std::time::Duration;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use umbra_core::Module;
 
-use crate::names;
+use crate::files;
+use crate::mouse::settings::Settings;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Light {
@@ -26,12 +28,17 @@ pub struct Status {
 /// One for each of `ui::DEVICES`, in the same order.
 pub type Statuses = [Status; 3];
 
-/// How the mouse is set up in the current profile.
+/// What is saved about the mouse.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Mouse {
     pub black: bool,
-    /// What each button does, in the order of `mouse::BUTTONS`.
-    pub actions: [String; 6],
+    pub profiles: Vec<String>,
+    pub active: usize,
+    /// The profile in use, and what the mouse confirmed.
+    pub saved: Option<Settings>,
+    pub applied: Option<Settings>,
+    /// The program of the manufacturer is on this computer.
+    pub original: bool,
 }
 
 #[derive(Clone, Default, PartialEq)]
@@ -40,14 +47,40 @@ pub struct News {
     pub mouse: Mouse,
 }
 
+/// Something to do away from the screen, in the words of `Module::handle`.
+#[derive(Debug, PartialEq)]
+pub struct Order {
+    pub path: &'static str,
+    pub body: Value,
+}
+
+pub struct Answer {
+    pub order: Order,
+    pub result: Result<Value, String>,
+}
+
+/// These two ask for a file first. The answer is `null` if the person gives up.
+pub const EXPORT: &str = "export";
+pub const IMPORT: &str = "import";
+
+enum Mail {
+    Look,
+    Do(Order),
+    Done(Answer),
+}
+
 /// How long the mouse stays awake without saying anything.
 const SLEEPS_AFTER: Duration = Duration::from_secs(8);
 
 fn setup(state: &Value) -> Mouse {
-    let settings = &state["settings"];
+    let names = state["profiles"].as_array().into_iter().flatten();
     Mouse {
         black: state["color"] == "black",
-        actions: std::array::from_fn(|i| names::action(&settings["buttons"][i], &settings["macros"])),
+        profiles: names.map(|name| name.as_str().unwrap_or_default().into()).collect(),
+        active: state["active"].as_u64().unwrap_or(0) as usize,
+        saved: Settings::read(&state["settings"]),
+        applied: Settings::read(&state["applied"]),
+        original: state["original"] == true,
     }
 }
 
@@ -82,21 +115,57 @@ fn controller() -> Status {
     }
 }
 
-/// `send` gets the news once, and again whenever something is different.
-pub fn start(send: impl Fn(News) + Send + 'static) {
+fn post(panel: &dyn Module, path: &str, body: &Value) -> Result<Value, String> {
+    let reply = panel.handle("POST", path, body.to_string().as_bytes());
+    match reply.status {
+        200 => Ok(reply.body),
+        _ => Err(reply.body["error"].as_str().unwrap_or("erro").into()),
+    }
+}
+
+/// `{name, settings}` in a file of its own.
+fn export(profile: &Value) -> Result<Value, String> {
+    let name = profile["name"].as_str().unwrap_or_default();
+    let safe: String = name.chars().filter(|c| c.is_alphanumeric() || " _-".contains(*c)).collect();
+    let safe = if safe.trim().is_empty() { "perfil" } else { safe.trim() };
+    let Some(path) = files::choose(Some(safe)) else {
+        return Ok(Value::Null);
+    };
+    let text = serde_json::to_vec_pretty(profile).map_err(|e| e.to_string())?;
+    std::fs::write(path, text).map_err(|e| e.to_string())?;
+    Ok(json!({}))
+}
+
+fn import(panel: &dyn Module) -> Result<Value, String> {
+    let Some(path) = files::choose(None) else {
+        return Ok(Value::Null);
+    };
+    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    let file: Value = serde_json::from_slice(&bytes).unwrap_or_default();
+    if Settings::read(&file["settings"]).is_none() {
+        return Err("esse arquivo não é um perfil do Umbra".into());
+    }
+    let body = json!({ "op": "create", "name": file["name"], "settings": file["settings"] });
+    post(panel, "api/profile", &body)
+}
+
+/// `news` gets what is known once, and again whenever something is different. `answer` gets what came out
+/// of each order, after the news it caused. Orders go through what this returns.
+pub fn start(news: impl Fn(News) + Send + 'static, answer: impl Fn(Answer) + Send + 'static) -> impl Fn(Order) + 'static {
+    let (post_box, inbox) = channel();
+    let orders = post_box.clone();
     spawn(move || {
-        let (wake, inbox) = channel();
-        let panel = umbra_mouse::Panel::new();
-        let bell = wake.clone();
+        let panel = Arc::new(umbra_mouse::Panel::new());
+        let (bell, watcher) = (post_box.clone(), post_box.clone());
         panel.on_change(Box::new(move || {
-            let _ = bell.send(());
+            let _ = bell.send(Mail::Look);
         }));
         let _watch = umbra_hid::watch(Box::new(move || {
-            let _ = wake.send(());
+            let _ = watcher.send(Mail::Look);
         }));
         let mut shown = None;
+        let mut answers = Vec::new();
         loop {
-            while inbox.try_recv().is_ok() {}
             let state = panel.handle("GET", "api/state", &[]).body;
             let now = News {
                 statuses: [mouse(&state), keyboard(umbra_keyboard::device::plugged()), controller()],
@@ -104,39 +173,55 @@ pub fn start(send: impl Fn(News) + Send + 'static) {
             };
             let awake = now.statuses[0].light == Light::On;
             if shown.as_ref() != Some(&now) {
-                send(now.clone());
+                news(now.clone());
                 shown = Some(now);
             }
+            answers.drain(..).for_each(&answer);
             // The mouse says when it wakes up, but not when it falls asleep.
-            let _ = if awake {
+            let first = if awake {
                 inbox.recv_timeout(SLEEPS_AFTER).ok()
             } else {
                 inbox.recv().ok()
             };
+            for mail in first.into_iter().chain(inbox.try_iter()) {
+                match mail {
+                    Mail::Look => {}
+                    Mail::Done(done) => answers.push(done),
+                    // Writing to the mouse takes seconds, and the battery still has to be shown.
+                    Mail::Do(order) => {
+                        let (panel, done) = (panel.clone(), post_box.clone());
+                        spawn(move || {
+                            let result = match order.path {
+                                EXPORT => export(&order.body),
+                                IMPORT => import(&*panel),
+                                path => post(&*panel, path, &order.body),
+                            };
+                            let _ = done.send(Mail::Done(Answer { order, result }));
+                        });
+                    }
+                }
+            }
         }
     });
+    move |order| {
+        let _ = orders.send(Mail::Do(order));
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     #[test]
-    fn mouse_setup_has_the_names_of_the_actions() {
+    fn the_saved_setup_reaches_the_screen() {
         let mut settings = umbra_mouse::store::defaults();
-        settings["buttons"][3] = json!({ "action": "key", "mods": 5, "key": 0x28 });
-        let setup = setup(&json!({ "settings": settings, "color": "black" }));
-        assert!(setup.black);
-        let names = [
-            "Clique esquerdo",
-            "Clique direito",
-            "Clique do meio",
-            "Ctrl + Alt + Enter",
-            "Voltar",
-            "Alternar DPI",
-        ];
-        assert_eq!(setup.actions, names);
+        settings["polling"] = json!(500);
+        let state = json!({ "settings": settings, "applied": null, "color": "black", "original": true,
+            "profiles": ["Meu perfil", "Jogo"], "active": 1 });
+        let setup = setup(&state);
+        assert!(setup.black && setup.original && setup.applied.is_none());
+        assert_eq!((setup.profiles.len(), setup.active), (2, 1));
+        assert_eq!(setup.saved.unwrap().polling, 500);
     }
 
     #[test]
