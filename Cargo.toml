@@ -17,6 +17,7 @@ windows = "0.62"
 windows-numerics = "0.3"
 windows-sys = "0.101"
 umbra-core = { path = "crates/core" }
+umbra-gfx = { path = "crates/gfx" }
 umbra-hid = { path = "crates/hid" }
 umbra-mouse = { path = "crates/mouse" }
 umbra-keyboard = { path = "crates/keyboard" }
@@ -27,3 +28,7 @@ lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# Finding what is under the pointer runs on every frame.
+[profile.release.package.umbra-gfx]
+opt-level = 3

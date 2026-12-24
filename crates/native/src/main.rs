@@ -4,7 +4,10 @@
 mod devices;
 mod frame;
 mod gpu;
+mod mouse;
+mod names;
 mod shadow;
+mod stage;
 mod theme;
 mod ui;
 
@@ -29,7 +32,7 @@ use ui::After;
 
 /// What reaches the screen from outside.
 pub enum Event {
-    Devices(devices::Statuses),
+    Devices(Box<devices::News>),
     Colors,
 }
 
@@ -132,7 +135,7 @@ impl Umbra {
         let output = screen.egui.run_ui(input, |root| after = ui::draw(root, &mut self.state, maximized));
         let (picture, platform, viewports) = egui_directx11::split_output(output);
         screen.input.handle_platform_output(&self.window, platform);
-        screen.gpu.show(&screen.egui, picture)?;
+        screen.gpu.show(&screen.egui, picture, self.state.picture.take())?;
         // Animations ask for the next picture; without one, nothing is drawn.
         let wait = viewports.get(&ViewportId::ROOT).map_or(Duration::MAX, |v| v.repaint_delay);
         self.draw_at = Instant::now().checked_add(wait);
@@ -167,9 +170,10 @@ impl Umbra {
             WindowEvent::CloseRequested => return Ok(After::Close),
             WindowEvent::RedrawRequested => return self.refresh(),
             WindowEvent::Resized(size) => {
-                if size.width > 0 {
-                    // A failure here shows up again when drawing, where it is dealt with.
-                    let _ = screen.gpu.resize(size.width, size.height);
+                // A failure here shows up again when drawing, where it is dealt with.
+                let _ = screen.gpu.resize(size.width.max(1), size.height.max(1));
+                if self.window.is_minimized() == Some(true) {
+                    screen.gpu.rest();
                 }
                 self.shade();
                 return self.refresh();
@@ -218,8 +222,8 @@ impl ApplicationHandler<Event> for App {
                 umbra.window.request_redraw();
                 self.umbra = Some(umbra);
                 let proxy = self.proxy.clone();
-                devices::start(move |statuses| {
-                    let _ = proxy.send_event(Event::Devices(statuses));
+                devices::start(move |news| {
+                    let _ = proxy.send_event(Event::Devices(Box::new(news)));
                 });
             }
             Err(error) => {
@@ -246,7 +250,7 @@ impl ApplicationHandler<Event> for App {
     fn user_event(&mut self, _: &ActiveEventLoop, event: Event) {
         let Some(umbra) = &mut self.umbra else { return };
         match event {
-            Event::Devices(statuses) => umbra.state.statuses = statuses,
+            Event::Devices(news) => umbra.state.news = *news,
             Event::Colors => {
                 let accent = theme::accent();
                 if accent == umbra.state.accent {

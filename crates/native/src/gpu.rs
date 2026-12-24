@@ -8,12 +8,15 @@ use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::*;
 use windows::core::{Interface, Result};
 
+use crate::stage::{Picture, Stage};
+
 pub struct Gpu {
     device: ID3D11Device,
     pub context: ID3D11DeviceContext,
     pub composition: IDCompositionDevice,
     chain: IDXGISwapChain1,
     renderer: Renderer,
+    stage: Option<Stage>,
     _target: IDCompositionTarget,
 }
 
@@ -69,6 +72,7 @@ impl Gpu {
             composition.Commit()?;
             Ok(Self {
                 renderer: Renderer::new(&device)?,
+                stage: None,
                 device,
                 context,
                 composition,
@@ -86,7 +90,32 @@ impl Gpu {
         }
     }
 
-    pub fn show(&mut self, egui: &egui::Context, output: RendererOutput) -> Result<()> {
+    /// Gives back the memory that is not on the screen. The 3D model is made again when it is needed.
+    pub fn rest(&mut self) {
+        if let Some(stage) = self.stage.take() {
+            stage.close(&mut self.renderer);
+        }
+        unsafe {
+            self.context.ClearState();
+            self.context.Flush();
+            // Without this, the driver keeps the memory in case it is needed again.
+            if let Ok(card) = self.device.cast::<IDXGIDevice3>() {
+                card.Trim();
+            }
+        }
+    }
+
+    pub fn show(&mut self, egui: &egui::Context, mut output: RendererOutput, picture: Option<Picture>) -> Result<()> {
+        if let Some(picture) = picture {
+            if self.stage.as_ref().is_none_or(|stage| !stage.shows(&picture)) {
+                self.rest();
+                self.stage = Some(Stage::new(&self.device, &self.context, &picture)?);
+            }
+            let stage = self.stage.as_mut().expect("made above");
+            stage.draw(&picture, &mut self.renderer, &mut output.shapes)?;
+        } else if self.stage.is_some() {
+            self.rest();
+        }
         unsafe {
             let back: ID3D11Texture2D = self.chain.GetBuffer(0)?;
             let mut view = None;
