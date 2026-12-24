@@ -194,6 +194,11 @@ fn listen_travel(shared: Arc<Shared>, handle: Handle, length: usize, sink: Arc<M
     shared.travel_open.store(false, SeqCst);
 }
 
+/// The keyboard is on the USB. Nothing is sent to it.
+pub fn plugged() -> bool {
+    describe(VID, PID).iter().any(|d| d.usage_page == USAGE_PAGE)
+}
+
 impl Link for Keyboard {
     fn connected(&self) -> bool {
         self.shared.writer.lock().unwrap().is_some()
