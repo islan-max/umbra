@@ -449,3 +449,23 @@ fn advanced_macros_and_packets_match_python() {
     let values: serde_json::Map<String, Value> = d.values.iter().map(|(k, v)| (k.to_string(), json!(v))).collect();
     assert_eq!(g["travel_live"], json!([values, d.calibrated]));
 }
+
+#[test]
+fn mac_mode_swap_is_undone_with_the_combination_codes() {
+    let (fake, controller) = setup();
+    assert!(!controller.undo_mac_swap().unwrap());
+
+    // What the keyboard stores after switching itself to Mac mode.
+    let mut keys = default_keys();
+    for (slot, raw) in [(61, [0x10, 0x04, 0]), (62, [0x10, 0x08, 0]), (69, [0x10, 0x80, 0])] {
+        keys[slot * 3..slot * 3 + 3].copy_from_slice(&raw);
+    }
+    fake.memory.lock().unwrap().insert(GET_KEYS, keys);
+
+    assert!(controller.undo_mac_swap().unwrap());
+    let stored = fake.memory.lock().unwrap()[&GET_KEYS].clone();
+    assert_eq!(stored[61 * 3..63 * 3], [0x70, 0x08, 0, 0x70, 0x04, 0]);
+    assert_eq!(stored[69 * 3..70 * 3], [0x70, 0x40, 0]);
+    assert_eq!(key_action([0x70, 0x08, 0]), key_action([0x10, 0x08, 0]));
+    assert!(!controller.undo_mac_swap().unwrap());
+}

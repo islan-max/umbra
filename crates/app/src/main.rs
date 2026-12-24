@@ -15,6 +15,7 @@ use umbra_core::{Module, Reply, data_dir};
 use wry::http::{Method, Request, Response, header::CONTENT_TYPE};
 use wry::{NewWindowResponse, WebContext, WebViewBuilder};
 
+mod guard;
 #[cfg(test)]
 mod version;
 
@@ -147,6 +148,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn main() {
+    if std::env::args().any(|arg| arg == "--guarda") {
+        return guard::run();
+    }
     if let Err(error) = run() {
         alert(&format!(
             "Não foi possível abrir o Umbra.\n\n{error}\n\nO Umbra precisa do Microsoft Edge WebView2, que já vem no Windows 10 e 11."

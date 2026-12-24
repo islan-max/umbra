@@ -335,6 +335,25 @@ pub fn key_bytes(action: &Action) -> Result<[u8; 3]> {
     }
 }
 
+/// The keymap with Windows and Alt back in place, if the firmware's Mac mode swapped them.
+///
+/// In that mode the keyboard drops writes of a plain Alt or Windows key, so the combination
+/// form is written instead.
+pub fn undo_mac_swap(keys: &[u8]) -> Option<Vec<u8>> {
+    // Positions of the Windows, Alt and Alt Gr keys in the keymap.
+    let [win, alt, alt_gr] = [61, 62, 69].map(|slot| slot * 3..slot * 3 + 3);
+    if keys.get(win.clone())? != [KB, 0x04, 0] || keys.get(alt.clone())? != [KB, 0x08, 0] {
+        return None;
+    }
+    let mut fixed = keys.to_vec();
+    fixed[win].copy_from_slice(&[COMBO, 0x08, 0]);
+    fixed[alt].copy_from_slice(&[COMBO, 0x04, 0]);
+    if keys.get(alt_gr.clone())? == [KB, 0x80, 0] {
+        fixed[alt_gr].copy_from_slice(&[COMBO, 0x40, 0]);
+    }
+    Some(fixed)
+}
+
 /// The 3 stored bytes as an action.
 pub fn key_action(raw: [u8; 3]) -> Action {
     let catalog = catalog();
@@ -344,6 +363,13 @@ pub fn key_action(raw: [u8; 3]) -> Action {
     }
     if raw == [0, 0, 0] {
         return Action::Empty;
+    }
+    // A modifier on its own in the combination form, which types the same as the plain one.
+    if type_ == COMBO
+        && b2 == 0
+        && let Some(e) = catalog.entries.iter().find(|e| e.group == "Modificadores" && e.raw[1] == b1)
+    {
+        return Action::Key { id: e.id.clone() };
     }
     if type_ == COMBO {
         let mods: Vec<String> = catalog

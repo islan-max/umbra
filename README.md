@@ -21,6 +21,10 @@ cargo build --release
 O programa fica em `target\release\umbra.exe`. Perfis e backups ficam na pasta `data`, só no seu computador:
 ao lado do executável, ou em outro lugar apontado pela variável `UMBRA_DATA`.
 
+O VirgoPro tem um modo Mac, ligado por um atalho do próprio teclado, que troca as teclas Windows e Alt.
+`umbra.exe --guarda` roda sem janela e desfaz a troca poucos segundos depois que ela aparece. Para abrir junto com o
+Windows, crie um atalho com esse argumento na pasta `shell:startup`.
+
 ## Desenvolvimento
 
 ```

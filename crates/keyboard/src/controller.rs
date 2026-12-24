@@ -230,6 +230,19 @@ impl Controller {
         self.put(g, section, new)
     }
 
+    /// Puts Windows and Alt back if the keyboard's Mac mode swapped them. Says whether it had to.
+    pub fn undo_mac_swap(&self) -> Result<bool> {
+        let mut g = self.session()?;
+        // Read again: the keyboard changes this by itself.
+        let keys = self.link.read(GET_KEYS, self.data(&g)["keys"].len())?;
+        g.data.as_mut().expect("connected").insert("keys", keys.clone());
+        let Some(fixed) = codec::undo_mac_swap(&keys) else {
+            return Ok(false);
+        };
+        self.put(&mut g, "keys", fixed)?;
+        Ok(true)
+    }
+
     pub fn set_travel(&self, indexes: &[usize], changes: &Value) -> Result<()> {
         let mut g = self.session()?;
         let new = codec::edit_travel(&self.data(&g)["travel"], &self.info(&g), indexes, changes)?;
