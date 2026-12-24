@@ -170,11 +170,10 @@ impl Umbra {
             WindowEvent::CloseRequested => return Ok(After::Close),
             WindowEvent::RedrawRequested => return self.refresh(),
             WindowEvent::Resized(size) => {
-                if size.width == 0 {
+                // A failure here shows up again when drawing, where it is dealt with.
+                let _ = screen.gpu.resize(size.width.max(1), size.height.max(1));
+                if self.window.is_minimized() == Some(true) {
                     screen.gpu.rest();
-                } else {
-                    // A failure here shows up again when drawing, where it is dealt with.
-                    let _ = screen.gpu.resize(size.width, size.height);
                 }
                 self.shade();
                 return self.refresh();

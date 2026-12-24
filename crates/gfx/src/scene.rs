@@ -5,13 +5,23 @@ use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::core::{Result, s};
 
 use crate::model::Model;
-use crate::view::{Camera, Matrix, Vec3, View, look, mul};
+use crate::view::{Camera, Matrix, Vec3, View, look_at, mul};
 
 /// Side of the shadow map, in pixels. The shader knows it too.
 const SHADOW: u32 = 1024;
 const SAMPLES: u32 = 4;
+/// The picture is drawn in pieces, so the memory for its smooth edges does not grow with the window.
+const PIECE: [u32; 2] = [1024, 512];
+const COLOR: DXGI_FORMAT = DXGI_FORMAT_R8G8B8A8_UNORM;
 /// Where the main light is.
 const LAMP: Vec3 = [-9.0, 20.0, 7.0];
+/// What it lights: everything within 10 cm of the middle, from 4 to 44 cm away from it.
+const WIDE: Matrix = [
+    [0.1, 0.0, 0.0, 0.0],
+    [0.0, 0.1, 0.0, 0.0],
+    [0.0, 0.0, -0.025, 0.0],
+    [0.0, 0.0, -0.1, 1.0],
+];
 
 macro_rules! shader {
     ($name:literal) => {
@@ -35,7 +45,8 @@ struct FrameData {
     lamp: Matrix,
     eye: Vec3,
     unused: f32,
-    size: [f32; 4],
+    size: [f32; 2],
+    corner: [f32; 2],
 }
 
 #[repr(C)]
@@ -47,13 +58,17 @@ struct PartData {
     metal: f32,
 }
 
-struct Target {
-    size: [u32; 2],
-    /// Several samples for each pixel, which end up in `flat`.
+/// Where each piece is drawn: several samples for each pixel, which end up in `flat`.
+struct Easel {
     smooth: ID3D11Texture2D,
     paint: ID3D11RenderTargetView,
     depth: ID3D11DepthStencilView,
     flat: ID3D11Texture2D,
+}
+
+struct Target {
+    size: [u32; 2],
+    texture: ID3D11Texture2D,
     picture: ID3D11ShaderResourceView,
 }
 
@@ -71,6 +86,7 @@ pub struct Scene {
     data: ID3D11Buffer,
     frame: ID3D11Buffer,
     parts: Vec<ID3D11Buffer>,
+    easel: Easel,
     target: Option<Target>,
     drawn: Option<(View, Look)>,
 }
@@ -116,8 +132,10 @@ fn linear(color: [u8; 3]) -> Vec3 {
     })
 }
 
-fn area([width, height]: [u32; 2]) -> D3D11_VIEWPORT {
+fn area([width, height]: [u32; 2], [x, y]: [u32; 2]) -> D3D11_VIEWPORT {
     D3D11_VIEWPORT {
+        TopLeftX: -(x as f32),
+        TopLeftY: -(y as f32),
         Width: width as f32,
         Height: height as f32,
         MaxDepth: 1.0,
@@ -125,22 +143,29 @@ fn area([width, height]: [u32; 2]) -> D3D11_VIEWPORT {
     }
 }
 
-impl Target {
-    fn new(device: &ID3D11Device, size: [u32; 2]) -> Result<Self> {
-        let color = DXGI_FORMAT_R8G8B8A8_UNORM;
-        let smooth = texture(device, size, color, SAMPLES, D3D11_BIND_RENDER_TARGET.0)?;
-        let depth = texture(device, size, DXGI_FORMAT_D16_UNORM, SAMPLES, D3D11_BIND_DEPTH_STENCIL.0)?;
-        let flat = texture(device, size, color, 1, D3D11_BIND_SHADER_RESOURCE.0)?;
+impl Easel {
+    fn new(device: &ID3D11Device) -> Result<Self> {
+        let smooth = texture(device, PIECE, COLOR, SAMPLES, D3D11_BIND_RENDER_TARGET.0)?;
+        let depth = texture(device, PIECE, DXGI_FORMAT_D16_UNORM, SAMPLES, D3D11_BIND_DEPTH_STENCIL.0)?;
         unsafe {
             Ok(Self {
-                size,
                 paint: made(|out| device.CreateRenderTargetView(&smooth, None, out))?,
                 depth: made(|out| device.CreateDepthStencilView(&depth, None, out))?,
-                picture: made(|out| device.CreateShaderResourceView(&flat, None, out))?,
+                flat: texture(device, PIECE, COLOR, 1, D3D11_BIND_SHADER_RESOURCE.0)?,
                 smooth,
-                flat,
             })
         }
+    }
+}
+
+impl Target {
+    fn new(device: &ID3D11Device, size: [u32; 2]) -> Result<Self> {
+        let texture = texture(device, size, COLOR, 1, D3D11_BIND_SHADER_RESOURCE.0)?;
+        Ok(Self {
+            size,
+            picture: made(|out| unsafe { device.CreateShaderResourceView(&texture, None, out) })?,
+            texture,
+        })
     }
 }
 
@@ -215,6 +240,7 @@ impl Scene {
                 data: made(|out| device.CreateBuffer(&data, Some(&bytes), out))?,
                 frame: constants::<FrameData>(device)?,
                 parts: model.parts.iter().map(|_| constants::<PartData>(device)).collect::<Result<_>>()?,
+                easel: Easel::new(device)?,
                 target: None,
                 drawn: None,
                 device: device.clone(),
@@ -241,12 +267,21 @@ impl Scene {
 
     fn draw(&self, target: &Target, model: &Model, view: &View, look: &Look, size: [u32; 2]) {
         let context = &self.context;
-        let [width, height] = size.map(|side| side as f32);
-        let camera = Camera::new(view, model.middle, width / height);
+        let [width, height] = size;
+        let camera = Camera::new(view, model.middle, width as f32 / height as f32);
+        let mut frame = FrameData {
+            screen: camera.screen,
+            lamp: mul(look_at(LAMP, LAMP), WIDE),
+            eye: camera.eye,
+            unused: 0.0,
+            size: size.map(|side| side as f32),
+            corner: [0.0; 2],
+        };
         let turned = self.drawn.as_ref().is_none_or(|(old, _)| old.turn != view.turn);
         unsafe {
             context.ClearState();
-            self.fill(&camera, model, look, [width, height]);
+            self.write(&self.frame, &frame);
+            self.fill(&camera, model, look);
             context.IASetInputLayout(&self.layout);
             context.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             context.IASetIndexBuffer(&self.data, DXGI_FORMAT_R16_UINT, 0);
@@ -258,50 +293,50 @@ impl Scene {
             if turned {
                 context.ClearDepthStencilView(&self.shadow.0, D3D11_CLEAR_DEPTH.0, 1.0, 0);
                 context.OMSetRenderTargets(None, &self.shadow.0);
-                context.RSSetViewports(Some(&[area([SHADOW; 2])]));
+                context.RSSetViewports(Some(&[area([SHADOW; 2], [0; 2])]));
                 context.VSSetShader(&self.caster, None);
                 self.shapes(model);
             }
 
-            context.ClearRenderTargetView(&target.paint, &[0.0; 4]);
-            context.ClearDepthStencilView(&target.depth, D3D11_CLEAR_DEPTH.0, 1.0, 0);
-            context.OMSetRenderTargets(Some(&[Some(target.paint.clone())]), &target.depth);
-            context.RSSetViewports(Some(&[area(size)]));
-            context.VSSetShader(&self.part.0, None);
-            context.PSSetShader(&self.part.1, None);
+            let easel = &self.easel;
+            context.OMSetRenderTargets(Some(&[Some(easel.paint.clone())]), &easel.depth);
             context.PSSetShaderResources(0, Some(&[Some(self.shadow.1.clone())]));
             context.PSSetSamplers(0, Some(&[Some(self.compare.clone())]));
-            self.shapes(model);
-
-            context.IASetInputLayout(None);
-            context.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
-            context.VSSetShader(&self.floor.0, None);
-            context.PSSetShader(&self.floor.1, None);
-            context.Draw(4, 0);
-
-            context.ResolveSubresource(&target.flat, 0, &target.smooth, 0, DXGI_FORMAT_R8G8B8A8_UNORM);
+            for y in (0..height).step_by(PIECE[1] as usize) {
+                for x in (0..width).step_by(PIECE[0] as usize) {
+                    frame.corner = [x as f32, y as f32];
+                    self.write(&self.frame, &frame);
+                    context.ClearRenderTargetView(&easel.paint, &[0.0; 4]);
+                    context.ClearDepthStencilView(&easel.depth, D3D11_CLEAR_DEPTH.0, 1.0, 0);
+                    context.RSSetViewports(Some(&[area(size, [x, y])]));
+                    context.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+                    context.VSSetShader(&self.part.0, None);
+                    context.PSSetShader(&self.part.1, None);
+                    self.shapes(model);
+                    context.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+                    context.VSSetShader(&self.floor.0, None);
+                    context.PSSetShader(&self.floor.1, None);
+                    context.Draw(4, 0);
+                    context.ResolveSubresource(&easel.flat, 0, &easel.smooth, 0, COLOR);
+                    let piece = D3D11_BOX {
+                        right: PIECE[0].min(width - x),
+                        bottom: PIECE[1].min(height - y),
+                        back: 1,
+                        ..Default::default()
+                    };
+                    context.CopySubresourceRegion(&target.texture, 0, x, y, 0, &easel.flat, 0, Some(&piece));
+                }
+            }
             context.ClearState();
         }
     }
 
-    /// Tells the shaders about the camera and every part.
-    fn fill(&self, camera: &Camera, model: &Model, about: &Look, [width, height]: [f32; 2]) {
-        let write = |buffer: &ID3D11Buffer, data: *const _| unsafe { self.context.UpdateSubresource(buffer, 0, None, data, 0, 0) };
-        // Everything within 10 cm of the middle, from 4 to 44 cm away from the lamp.
-        let wide = [
-            [0.1, 0.0, 0.0, 0.0],
-            [0.0, 0.1, 0.0, 0.0],
-            [0.0, 0.0, -0.025, 0.0],
-            [0.0, 0.0, -0.1, 1.0],
-        ];
-        let frame = FrameData {
-            screen: camera.screen,
-            lamp: mul(look(LAMP, LAMP), wide),
-            eye: camera.eye,
-            unused: 0.0,
-            size: [width, height, 0.0, 0.0],
-        };
-        write(&self.frame, (&raw const frame).cast());
+    fn write<T>(&self, buffer: &ID3D11Buffer, data: &T) {
+        unsafe { self.context.UpdateSubresource(buffer, 0, None, (&raw const *data).cast(), 0, 0) };
+    }
+
+    /// Tells the shaders about every part.
+    fn fill(&self, camera: &Camera, model: &Model, about: &Look) {
         let accent = linear(about.accent);
         for (index, (part, buffer)) in model.parts.iter().zip(&self.parts).enumerate() {
             let material = &part.material;
@@ -325,7 +360,7 @@ impl Scene {
                 glow: std::array::from_fn(|i| material.emissive_factor[i] + accent[i] * lit * 0.5),
                 metal: material.surface.metallic_factor,
             };
-            write(buffer, (&raw const data).cast());
+            self.write(buffer, &data);
         }
     }
 

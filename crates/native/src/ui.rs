@@ -361,4 +361,21 @@ mod tests {
         click(&egui, &mut state, pos2(1080.0, 60.0));
         assert!(state.picture.is_none());
     }
+
+    #[test]
+    fn the_mouse_turns_over_to_show_the_button_underneath() {
+        let egui = egui::Context::default();
+        fonts(&egui).unwrap();
+        let mut state = State::new();
+        click(&egui, &mut state, pos2(1080.0, 168.0));
+        click(&egui, &mut state, pos2(830.0, 590.0));
+        assert_eq!(state.mouse.selected(), Some(5));
+        let mut turns = Vec::new();
+        for _ in 0..15 {
+            click(&egui, &mut state, pos2(5.0, 5.0));
+            turns.push(state.picture.take().unwrap().view.turn);
+        }
+        assert!(turns.is_sorted() && turns[0] < 0.5, "{turns:?}");
+        assert_eq!(turns.last(), Some(&1.0));
+    }
 }

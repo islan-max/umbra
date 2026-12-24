@@ -90,11 +90,18 @@ impl Gpu {
         }
     }
 
-    /// Gives back the memory of the 3D model, which is made again when it is needed.
+    /// Gives back the memory that is not on the screen. The 3D model is made again when it is needed.
     pub fn rest(&mut self) {
         if let Some(stage) = self.stage.take() {
             stage.close(&mut self.renderer);
-            unsafe { self.context.Flush() };
+        }
+        unsafe {
+            self.context.ClearState();
+            self.context.Flush();
+            // Without this, the driver keeps the memory in case it is needed again.
+            if let Ok(card) = self.device.cast::<IDXGIDevice3>() {
+                card.Trim();
+            }
         }
     }
 
@@ -106,7 +113,7 @@ impl Gpu {
             }
             let stage = self.stage.as_mut().expect("made above");
             stage.draw(&picture, &mut self.renderer, &mut output.shapes)?;
-        } else {
+        } else if self.stage.is_some() {
             self.rest();
         }
         unsafe {

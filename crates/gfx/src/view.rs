@@ -33,7 +33,7 @@ fn transform([x, y, z]: Vec3, m: &Matrix) -> [f32; 4] {
 }
 
 /// Seen from `eye`, looking against `back`.
-pub fn look(eye: Vec3, back: Vec3) -> Matrix {
+pub fn look_at(eye: Vec3, back: Vec3) -> Matrix {
     let z = unit(back);
     let x = unit(cross([0.0, 1.0, 0.0], z));
     let y = cross(z, x);
@@ -91,7 +91,7 @@ impl Camera {
         ];
         Self {
             eye,
-            screen: mul(look(eye, back), lens),
+            screen: mul(look_at(eye, back), lens),
             world,
         }
     }

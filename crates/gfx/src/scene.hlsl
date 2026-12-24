@@ -6,6 +6,7 @@ cbuffer Frame : register(b0) {
     float3 eye;
     float unused;
     float2 size;        // of the picture, in pixels
+    float2 corner;      // of the piece being drawn
 };
 
 cbuffer Part : register(b1) {
@@ -126,7 +127,7 @@ float4 paint(Pixel i, bool front : SV_IsFrontFace) : SV_Target {
     c += lamp_light(n, v, KEY, facing, matte, base, rough) * KEY_LIGHT * key_reaches(i.world + n * 0.04);
     c += lamp_light(n, v, RIM, facing, matte, base, rough) * RIM_LIGHT;
     c += ROOM * (matte / PI * around(n) + mirror_share(base, rough, facing) * mirrored(reflect(-v, n), rough));
-    return float4(film(c) + grain(i.at.xy), 1);
+    return float4(film(c) + grain(i.at.xy + corner), 1);
 }
 
 Pixel ground(uint corner : SV_VertexID) {
@@ -139,8 +140,9 @@ Pixel ground(uint corner : SV_VertexID) {
 
 /// A pool of light under the model, with its shadow.
 float4 paint_ground(Pixel i) : SV_Target {
-    float fade = smoothstep(1, 0.3, length(i.at.xy / size * 2 - 1)); // gone before the picture ends
+    float2 at = i.at.xy + corner;
+    float fade = smoothstep(1, 0.3, length(at / size * 2 - 1)); // gone before the picture ends
     float pool = 0.16 * saturate(1 - length(i.world.xz) / 17) * fade;
     float open = (1 - 0.85 * saturate(1 - length(i.world.xz / float2(5.5, 9)))) * (1 - 0.38 * (1 - key_reaches(i.world)));
-    return float4(max(float3(0.588, 0.608, 0.667) * pool * open + grain(i.at.xy), 0), 1 - (1 - pool) * open);
+    return float4(max(float3(0.588, 0.608, 0.667) * pool * open + grain(at), 0), 1 - (1 - pool) * open);
 }

@@ -23,10 +23,10 @@ const fn view(azimuth: f32, polar: f32, distance: f32) -> View {
         turn: 0.0,
     }
 }
-const HOME: View = view(-0.66, 0.70, 46.0);
-const TOP_VIEW: View = view(0.0, 0.34, 46.0);
-const SIDE: View = view(-1.12, 1.02, 44.0);
-const UNDER: View = view(-0.25, 0.42, 44.0);
+const HOME: View = view(-0.66, 0.70, 41.0);
+const TOP_VIEW: View = view(0.0, 0.34, 41.0);
+const SIDE: View = view(-1.12, 1.02, 38.0);
+const UNDER: View = view(-0.25, 0.42, 41.0);
 
 /// Name, part of the model and from where it is best seen.
 pub const BUTTONS: [(&str, &str, View); 6] = [
@@ -228,12 +228,15 @@ fn wire(p: &Painter, from: Pos2, (to, hidden): (Pos2, bool), on: bool, accent: C
     let color = if on { accent } else { Color32::from_white_alpha(66) }.gamma_multiply(fade);
     let elbow = from + vec2(18.0 * (to.x - from.x).signum(), 0.0);
     let stroke = Stroke::new(if on { 1.5 } else { 1.0 }, color);
+    // A dark edge, so it shows over the white mouse too.
+    let shade = |width: f32| Stroke::new(width, Color32::from_black_alpha(90).gamma_multiply(fade));
     if hidden {
         p.extend(Shape::dashed_line(&[from, elbow, to], stroke, 3.0, 4.0));
     } else {
+        p.line(vec![from, elbow, to], shade(stroke.width + 2.0));
         p.line(vec![from, elbow, to], stroke);
     }
     let dot = if on { accent } else { Color32::WHITE };
-    p.circle_filled(to, 6.5, dot.gamma_multiply(0.22 * fade));
+    p.circle(to, 6.5, dot.gamma_multiply(0.22 * fade), shade(1.0));
     p.circle_filled(to, 3.5, dot.gamma_multiply(fade));
 }
