@@ -1,7 +1,9 @@
 //! Everything on the screen.
 use egui::{Align2, Color32, CornerRadius, Id, Painter, Rect, Response, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
-use crate::devices::{Light, Status, Statuses};
+use crate::devices::{Light, News, Status};
+use crate::mouse;
+use crate::stage::Picture;
 use crate::theme::*;
 
 pub struct Device {
@@ -50,8 +52,11 @@ pub struct State {
     /// `None` is the first screen.
     device: Option<usize>,
     section: usize,
-    pub statuses: Statuses,
+    pub news: News,
     pub accent: Color32,
+    mouse: mouse::Page,
+    /// The 3D model that goes on the screen, if there is one.
+    pub picture: Option<Picture>,
 }
 
 impl State {
@@ -59,8 +64,10 @@ impl State {
         Self {
             device: None,
             section: 0,
-            statuses: Statuses::default(),
+            news: News::default(),
             accent: accent(),
+            mouse: mouse::Page::default(),
+            picture: None,
         }
     }
 
@@ -81,7 +88,7 @@ fn round(radius: f32) -> CornerRadius {
     CornerRadius::same(radius as u8)
 }
 
-fn hover(ui: &Ui, response: &Response) -> f32 {
+pub fn hover(ui: &Ui, response: &Response) -> f32 {
     ui.animate_bool_with_time(response.id, response.hovered(), 0.12)
 }
 
@@ -103,6 +110,9 @@ pub fn draw(ui: &mut Ui, state: &mut State, maximized: bool) -> After {
     menu(ui, state, Rect::from_min_max(pos2(sheet.right(), window.top()), window.max));
     match state.device {
         None => home(ui, state, sheet),
+        Some(0) if state.section == 0 => {
+            state.picture = Some(state.mouse.draw(ui, sheet, &state.news.mouse, state.accent));
+        }
         Some(device) => section(&p, state, &DEVICES[device], sheet),
     }
     dots(ui, window)
@@ -139,7 +149,7 @@ fn light(p: &Painter, at: egui::Pos2, status: &Status) {
     p.circle_filled(at, 3.5, color);
 }
 
-fn heading(p: &Painter, sheet: Rect, title: &str, about: &str) {
+pub fn heading(p: &Painter, sheet: Rect, title: &str, about: &str) {
     p.text(sheet.min + vec2(PAD, 30.0), Align2::LEFT_CENTER, title, semibold(22.0), TEXT);
     p.text(sheet.min + vec2(PAD, 56.0), Align2::LEFT_CENTER, about, text(13.0), DIM);
 }
@@ -155,7 +165,7 @@ fn menu(ui: &mut Ui, state: &mut State, side: Rect) {
             p.text(pos2(x, y + 46.0), Align2::LEFT_CENTER, version, text(12.5), DIM);
         }
         Some(device) => {
-            let status = &state.statuses[device];
+            let status = &state.news.statuses[device];
             p.text(pos2(x, y + 22.0), Align2::LEFT_CENTER, DEVICES[device].name, semibold(14.0), TEXT);
             light(&p, pos2(x + 4.0, y + 46.0), status);
             let about = match status.battery {
@@ -252,7 +262,7 @@ fn home(ui: &mut Ui, state: &mut State, sheet: Rect) {
             TEXT,
         );
         p.text(pos2(left, card.top() + 113.0), Align2::LEFT_CENTER, device.name, text(13.0), DIM);
-        let status = &state.statuses[i];
+        let status = &state.news.statuses[i];
         light(&p, pos2(left + 4.0, bottom), status);
         p.text(pos2(left + 14.0, bottom), Align2::LEFT_CENTER, status.text, text(12.5), DIM);
         if let Some(level) = status.battery {
@@ -325,5 +335,30 @@ mod tests {
         assert_eq!(state.device, Some(1));
         assert!(click(&egui, &mut state, pos2(1111.0, 21.0)) == After::Minimize);
         assert!(click(&egui, &mut state, pos2(1155.0, 21.0)) == After::Close);
+    }
+
+    #[test]
+    fn the_mouse_page_sends_the_model_and_marks_the_chosen_button() {
+        let egui = egui::Context::default();
+        fonts(&egui).unwrap();
+        let mut state = State::new();
+        assert!(state.picture.is_none());
+        click(&egui, &mut state, pos2(1080.0, 168.0));
+        let picture = state.picture.take().unwrap();
+        assert!(picture.look.lit.is_empty() && picture.view.turn == 0.0);
+        assert_eq!(picture.size, [968, 614]);
+
+        // The label of the left click, and then an empty place.
+        click(&egui, &mut state, pos2(180.0, 233.0));
+        assert_eq!(state.mouse.selected(), Some(0));
+        click(&egui, &mut state, pos2(500.0, 715.0));
+        assert_eq!(state.mouse.selected(), None);
+
+        // Leaving the page leaves no model behind.
+        state.picture = None;
+        click(&egui, &mut state, pos2(1080.0, 138.0));
+        state.picture = None;
+        click(&egui, &mut state, pos2(1080.0, 60.0));
+        assert!(state.picture.is_none());
     }
 }

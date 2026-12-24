@@ -6,6 +6,8 @@ use std::time::Duration;
 use serde_json::Value;
 use umbra_core::Module;
 
+use crate::names;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Light {
     #[default]
@@ -24,8 +26,30 @@ pub struct Status {
 /// One for each of `ui::DEVICES`, in the same order.
 pub type Statuses = [Status; 3];
 
+/// How the mouse is set up in the current profile.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Mouse {
+    pub black: bool,
+    /// What each button does, in the order of `mouse::BUTTONS`.
+    pub actions: [String; 6],
+}
+
+#[derive(Clone, Default, PartialEq)]
+pub struct News {
+    pub statuses: Statuses,
+    pub mouse: Mouse,
+}
+
 /// How long the mouse stays awake without saying anything.
 const SLEEPS_AFTER: Duration = Duration::from_secs(8);
+
+fn setup(state: &Value) -> Mouse {
+    let settings = &state["settings"];
+    Mouse {
+        black: state["color"] == "black",
+        actions: std::array::from_fn(|i| names::action(&settings["buttons"][i], &settings["macros"])),
+    }
+}
 
 fn mouse(state: &Value) -> Status {
     let is = |name: &str| state[name] == true;
@@ -58,8 +82,8 @@ fn controller() -> Status {
     }
 }
 
-/// `send` gets the statuses once, and again whenever they are different.
-pub fn start(send: impl Fn(Statuses) + Send + 'static) {
+/// `send` gets the news once, and again whenever something is different.
+pub fn start(send: impl Fn(News) + Send + 'static) {
     spawn(move || {
         let (wake, inbox) = channel();
         let panel = umbra_mouse::Panel::new();
@@ -73,12 +97,12 @@ pub fn start(send: impl Fn(Statuses) + Send + 'static) {
         let mut shown = None;
         loop {
             while inbox.try_recv().is_ok() {}
-            let now = [
-                mouse(&panel.handle("GET", "api/state", &[]).body),
-                keyboard(umbra_keyboard::device::plugged()),
-                controller(),
-            ];
-            let awake = now[0].light == Light::On;
+            let state = panel.handle("GET", "api/state", &[]).body;
+            let now = News {
+                statuses: [mouse(&state), keyboard(umbra_keyboard::device::plugged()), controller()],
+                mouse: setup(&state),
+            };
+            let awake = now.statuses[0].light == Light::On;
             if shown.as_ref() != Some(&now) {
                 send(now.clone());
                 shown = Some(now);
@@ -97,6 +121,23 @@ pub fn start(send: impl Fn(Statuses) + Send + 'static) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn mouse_setup_has_the_names_of_the_actions() {
+        let mut settings = umbra_mouse::store::defaults();
+        settings["buttons"][3] = json!({ "action": "key", "mods": 5, "key": 0x28 });
+        let setup = setup(&json!({ "settings": settings, "color": "black" }));
+        assert!(setup.black);
+        let names = [
+            "Clique esquerdo",
+            "Clique direito",
+            "Clique do meio",
+            "Ctrl + Alt + Enter",
+            "Voltar",
+            "Alternar DPI",
+        ];
+        assert_eq!(setup.actions, names);
+    }
 
     #[test]
     fn mouse_status_follows_the_receiver() {

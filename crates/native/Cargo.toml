@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 umbra-core.workspace = true
+umbra-gfx.workspace = true
 umbra-hid.workspace = true
 umbra-mouse.workspace = true
 umbra-keyboard.workspace = true

@@ -1,0 +1,292 @@
+//! A device read from a .glb file: quantized positions and normals, one color for each part.
+use serde::Deserialize;
+
+use crate::view::{Camera, Vec3, cross, dot, sub, unit};
+
+/// Triangles that share a box, so finding what is under the pointer skips almost all of them.
+const GROUP: usize = 64;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct File {
+    nodes: Vec<Node>,
+    meshes: Vec<Mesh>,
+    accessors: Vec<Accessor>,
+    buffer_views: Vec<Slice>,
+    materials: Vec<Material>,
+}
+
+#[derive(Deserialize)]
+struct Node {
+    name: String,
+    mesh: Option<usize>,
+    #[serde(default)]
+    translation: Vec3,
+    #[serde(default = "same")]
+    scale: Vec3,
+}
+
+fn same() -> Vec3 {
+    [1.0; 3]
+}
+
+#[derive(Deserialize)]
+struct Mesh {
+    primitives: [Primitive; 1],
+}
+
+#[derive(Deserialize)]
+struct Primitive {
+    attributes: Attributes,
+    indices: usize,
+    material: usize,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "UPPERCASE")]
+struct Attributes {
+    position: usize,
+    normal: usize,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Accessor {
+    buffer_view: usize,
+    count: usize,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Slice {
+    #[serde(default)]
+    byte_offset: usize,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Material {
+    pub name: String,
+    #[serde(rename = "pbrMetallicRoughness")]
+    pub surface: Surface,
+    #[serde(default)]
+    pub emissive_factor: Vec3,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Surface {
+    pub base_color_factor: [f32; 4],
+    pub roughness_factor: f32,
+    pub metallic_factor: f32,
+}
+
+pub(crate) struct Part {
+    name: String,
+    pub material: Material,
+    /// Where it stands, and its size.
+    pub place: Vec3,
+    pub scale: f32,
+    // Offsets in the data, in bytes.
+    pub positions: usize,
+    pub normals: usize,
+    pub indices: usize,
+    pub count: usize,
+    /// Smallest and largest corner of each group of triangles.
+    groups: Vec<[Vec3; 2]>,
+}
+
+pub struct Model {
+    pub(crate) data: &'static [u8],
+    pub(crate) parts: Vec<Part>,
+    points: Vec<(String, Vec3)>,
+    /// Half of its height, which it turns around.
+    pub middle: f32,
+}
+
+impl Model {
+    /// `None` if the file is not a model this module understands.
+    pub fn new(file: &'static [u8]) -> Option<Self> {
+        let size = u32::from_le_bytes(file.get(12..16)?.try_into().ok()?) as usize;
+        let about: File = serde_json::from_slice(file.get(20..20 + size)?).ok()?;
+        let data = file.get(28 + size..)?;
+        let mut model = Self {
+            data,
+            parts: Vec::new(),
+            points: Vec::new(),
+            middle: 0.0,
+        };
+        for node in about.nodes {
+            let Some(mesh) = node.mesh else {
+                model.points.push((node.name, node.translation));
+                continue;
+            };
+            let shape = &about.meshes.get(mesh)?.primitives[0];
+            let find = |accessor: usize| {
+                let accessor = about.accessors.get(accessor)?;
+                Some((about.buffer_views.get(accessor.buffer_view)?.byte_offset, accessor.count))
+            };
+            let (indices, count) = find(shape.indices)?;
+            let mut part = Part {
+                name: node.name,
+                material: about.materials.get(shape.material)?.clone(),
+                place: node.translation,
+                scale: node.scale[0],
+                positions: find(shape.attributes.position)?.0,
+                normals: find(shape.attributes.normal)?.0,
+                indices,
+                count,
+                groups: Vec::with_capacity(count.div_ceil(GROUP * 3)),
+            };
+            for first in (0..count).step_by(GROUP * 3) {
+                let mut corners = [[f32::MAX; 3], [f32::MIN; 3]];
+                for i in first..(first + GROUP * 3).min(count) {
+                    let p = part.corner(data, i);
+                    corners = [
+                        std::array::from_fn(|k| corners[0][k].min(p[k])),
+                        std::array::from_fn(|k| corners[1][k].max(p[k])),
+                    ];
+                }
+                model.middle = model.middle.max(corners[1][1] / 2.0);
+                part.groups.push(corners);
+            }
+            model.parts.push(part);
+        }
+        Some(model)
+    }
+
+    pub fn part(&self, name: &str) -> Option<usize> {
+        self.parts.iter().position(|part| part.name == name)
+    }
+
+    /// A place marked in the file.
+    pub fn point(&self, name: &str) -> Option<Vec3> {
+        self.points.iter().find(|(known, _)| known == name).map(|&(_, at)| at)
+    }
+
+    /// The part at a place of the picture.
+    pub fn pick(&self, camera: &Camera, at: [f32; 2]) -> Option<usize> {
+        let (eye, ahead) = camera.ray(at);
+        self.hit(eye, ahead).map(|(part, _)| part)
+    }
+
+    /// If other parts are in front of this point, which belongs to `part`.
+    pub fn covers(&self, camera: &Camera, point: Vec3, part: usize) -> bool {
+        let eye = camera.eye_inside();
+        let way = sub(point, eye);
+        self.hit(eye, unit(way))
+            .is_some_and(|(found, distance)| found != part && distance < dot(way, way).sqrt() - 0.7)
+    }
+
+    /// The first part on the way, and how far it is.
+    fn hit(&self, eye: Vec3, ahead: Vec3) -> Option<(usize, f32)> {
+        let mut first: Option<(usize, f32)> = None;
+        let inverse = ahead.map(|x| 1.0 / x);
+        for (index, part) in self.parts.iter().enumerate() {
+            for (group, [low, high]) in part.groups.iter().enumerate() {
+                let limit = first.map_or(f32::MAX, |(_, distance)| distance);
+                let (mut near, mut far) = (0.0f32, limit);
+                for k in 0..3 {
+                    let (a, b) = ((low[k] - eye[k]) * inverse[k], (high[k] - eye[k]) * inverse[k]);
+                    near = near.max(a.min(b));
+                    far = far.min(a.max(b));
+                }
+                if near > far {
+                    continue;
+                }
+                let start = group * GROUP * 3;
+                for i in (start..(start + GROUP * 3).min(part.count)).step_by(3) {
+                    let corners = [0, 1, 2].map(|k| part.corner(self.data, i + k));
+                    if let Some(distance) = crossing(eye, ahead, corners)
+                        && first.is_none_or(|(_, best)| distance < best)
+                    {
+                        first = Some((index, distance));
+                    }
+                }
+            }
+        }
+        first
+    }
+}
+
+impl Part {
+    /// One corner of a triangle, in model coordinates.
+    fn corner(&self, data: &[u8], index: usize) -> Vec3 {
+        let number = |at: usize| [data[at], data[at + 1]];
+        let vertex = u16::from_le_bytes(number(self.indices + index * 2)) as usize;
+        std::array::from_fn(|k| {
+            let packed = i16::from_le_bytes(number(self.positions + vertex * 8 + k * 2));
+            self.place[k] + self.scale * (packed as f32 / 32767.0).max(-1.0)
+        })
+    }
+}
+
+/// Where a line crosses a triangle, if it does (Möller-Trumbore).
+fn crossing(eye: Vec3, ahead: Vec3, [a, b, c]: [Vec3; 3]) -> Option<f32> {
+    let (ab, ac, from) = (sub(b, a), sub(c, a), sub(eye, a));
+    let p = cross(ahead, ac);
+    let size = dot(ab, p);
+    if size.abs() < 1e-9 {
+        return None;
+    }
+    let u = dot(from, p) / size;
+    let q = cross(from, ab);
+    let v = dot(ahead, q) / size;
+    let distance = dot(ac, q) / size;
+    (u >= 0.0 && v >= 0.0 && u + v <= 1.0 && distance > 0.0).then_some(distance)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::View;
+
+    const ABOVE: View = View {
+        azimuth: -0.3,
+        polar: 0.5,
+        distance: 46.0,
+        turn: 0.0,
+    };
+
+    fn mouse() -> Model {
+        Model::new(include_bytes!("../../../web/mouse/mouse.glb")).unwrap()
+    }
+
+    #[test]
+    fn the_part_under_a_marked_point_is_found() {
+        let model = mouse();
+        assert!((model.middle - 2.13).abs() < 0.03, "{}", model.middle);
+        let under = View { turn: 1.0, ..ABOVE };
+        let side = View {
+            azimuth: -1.12,
+            polar: 1.02,
+            ..ABOVE
+        };
+        for (point, name, view) in [
+            ("anchor_0", "button_left", ABOVE),
+            ("anchor_1", "button_right", ABOVE),
+            ("anchor_4", "button_side_back", side),
+            ("anchor_5", "button_dpi", under),
+        ] {
+            let camera = Camera::new(&view, model.middle, 1.4);
+            let point = model.point(point).unwrap();
+            let part = model.part(name);
+            assert_eq!(model.pick(&camera, camera.project(point)), part, "{name}");
+            assert!(!model.covers(&camera, point, part.unwrap()), "{name}");
+        }
+    }
+
+    #[test]
+    fn the_button_underneath_is_hidden_until_the_mouse_turns_over() {
+        let model = mouse();
+        let camera = Camera::new(&ABOVE, model.middle, 1.4);
+        assert!(model.covers(&camera, model.point("anchor_5").unwrap(), model.part("button_dpi").unwrap()));
+        assert_eq!(model.pick(&camera, [0.01, 0.01]), None);
+    }
+
+    #[test]
+    fn other_files_are_refused() {
+        assert!(Model::new(b"").is_none());
+        assert!(Model::new(&[0; 64]).is_none());
+    }
+}

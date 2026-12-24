@@ -3147,6 +3147,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "umbra-gfx"
+version = "0.2.0-beta"
+dependencies = [
+ "serde",
+ "serde_json",
+ "windows",
+]
+
+[[package]]
 name = "umbra-hid"
 version = "0.2.0-beta"
 dependencies = [
@@ -3183,6 +3192,7 @@ dependencies = [
  "egui-winit",
  "serde_json",
  "umbra-core",
+ "umbra-gfx",
  "umbra-hid",
  "umbra-keyboard",
  "umbra-mouse",

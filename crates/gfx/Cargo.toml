@@ -1,0 +1,19 @@
+[package]
+name = "umbra-gfx"
+description = "Modelos 3D dos aparelhos, em Direct3D 11"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
+[dependencies.windows]
+workspace = true
+features = ["Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi_Common"]
+
+[build-dependencies.windows]
+workspace = true
+features = ["Win32_Graphics_Direct3D_Fxc"]
