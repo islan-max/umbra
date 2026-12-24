@@ -76,6 +76,8 @@ const UNDERNEATH: usize = 5;
 const LABEL: egui::Vec2 = vec2(148.0, 46.0);
 /// Buttons with the label on the left and on the right, from top to bottom.
 const SIDES: [[usize; 3]; 2] = [[0, 3, 4], [1, 2, 5]];
+/// The least width for the labels at both sides and the mouse between them.
+const ROOM: f32 = 2.0 * LABEL.x + 250.0;
 const ROWS: [f32; 3] = [0.20, 0.50, 0.78];
 /// How far the labels are from each other, for each point of height: the mouse grows with it.
 const SPREAD: f32 = 1.4;
@@ -254,8 +256,9 @@ impl Page {
         }
 
         stage::place(&p, area);
-        let labels = ui.ctx().animate_bool_with_time(Id::new("labels"), self.section == 0, 0.2);
-        if self.section == 0 || labels > 0.0 {
+        let labeled = self.section == 0 && free.width() >= ROOM;
+        let labels = ui.ctx().animate_bool_with_time(Id::new("labels"), labeled, 0.2);
+        if labeled || labels > 0.0 {
             let mut p = p.clone();
             p.multiply_opacity(labels);
             if let Some(button) = self.labels(ui, &p, free, &dots, accent) {

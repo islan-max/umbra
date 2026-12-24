@@ -336,6 +336,10 @@ mod tests {
     use egui::{Event, PointerButton, Pos2, RawInput};
 
     fn click(egui: &egui::Context, state: &mut State, pos: Pos2) -> After {
+        click_in(vec2(1180.0, 740.0), egui, state, pos)
+    }
+
+    fn click_in(window: egui::Vec2, egui: &egui::Context, state: &mut State, pos: Pos2) -> After {
         let button = |pressed| Event::PointerButton {
             pos,
             button: PointerButton::Primary,
@@ -345,7 +349,7 @@ mod tests {
         let mut result = After::Nothing;
         for events in [vec![Event::PointerMoved(pos)], vec![button(true)], vec![button(false)]] {
             let input = RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1180.0, 740.0))),
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, window)),
                 events,
                 ..Default::default()
             };
@@ -515,6 +519,22 @@ mod tests {
         click(&egui, &mut state, pos2(800.0, 178.0));
         click(&egui, &mut state, pos2(580.0, 422.0));
         assert_eq!(state.orders()[0].body["index"], 1);
+    }
+
+    #[test]
+    fn labels_leave_when_the_options_take_their_room() {
+        let (egui, mut state) = mouse_page();
+        let smallest = vec2(900.0, 600.0);
+        let mut click = |x, y| {
+            click_in(smallest, &egui, &mut state, pos2(x, y));
+            for _ in 0..12 {
+                click_in(smallest, &egui, &mut state, pos2(790.0, 60.0)); // until the animations end
+            }
+            state.mouse.selected()
+        };
+        // "Lateral da frente", and then where "Lateral de trás" would be over the mouse.
+        assert_eq!(click(111.0, 346.0), Some(3));
+        assert_ne!(click(98.0, 478.0), Some(4));
     }
 
     #[test]
