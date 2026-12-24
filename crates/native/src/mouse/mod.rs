@@ -38,7 +38,8 @@ const fn view(azimuth: f32, polar: f32, distance: f32) -> View {
 }
 const HOME: View = view(-0.66, 0.70, 41.0);
 const TOP_VIEW: View = view(0.0, 0.34, 41.0);
-const SIDE: View = view(-1.12, 1.02, 38.0);
+/// From the side the mouse is wide, and has to fit between the labels with the options open.
+const SIDE: View = view(-1.12, 1.02, 48.0);
 const UNDER: View = view(-0.25, 0.42, 41.0);
 
 /// Title, what it is about, and from where the mouse is seen. In the order of the menu.
@@ -272,6 +273,7 @@ impl Page {
             model,
         }
     }
+
     /// The names around the mouse. Gives the one under the pointer.
     fn labels(&mut self, ui: &mut Ui, p: &Painter, area: Rect, dots: &[(Pos2, bool); 6], accent: Color32) -> Option<usize> {
         let mut pointed = None;

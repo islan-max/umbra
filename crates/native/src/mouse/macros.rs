@@ -100,7 +100,7 @@ impl Edit {
         }
 
         group(ui, "Como repete");
-        let names = ["Quantas vezes", "Até apertar algo", "Enquanto segurar"];
+        let names = ["Contar vezes", "Até apertar algo", "Segurando"];
         if let Some(i) = segments(ui, &names, |i| one.mode == MODES[i]) {
             one.mode = MODES[i];
         }

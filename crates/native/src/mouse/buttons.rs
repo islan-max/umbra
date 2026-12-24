@@ -76,13 +76,13 @@ impl Edit {
             _ => (0, 0),
         };
         let listening = self.listen == Listen::Combination;
-        let name = match (listening, mods, key) {
-            (true, ..) => "Aperte agora…".into(),
-            (_, 0, 0) => "Clique aqui".into(),
-            _ => names::combination(mods, key),
+        let (name, about) = match (listening, mods, key) {
+            (true, ..) => ("Aperte agora…".into(), "Uma tecla ou uma combinação"),
+            (_, 0, 0) => ("Clique aqui".into(), "e aperte a tecla ou a combinação"),
+            _ => (names::combination(mods, key), "Clique aqui para trocar"),
         };
         ui.add_space(8.0);
-        if listening_box(ui, 76.0, listening, &name, "e aperte a tecla ou a combinação").clicked() {
+        if listening_box(ui, 76.0, listening, &name, about).clicked() {
             self.quiet();
             self.listen = if listening { Listen::Off } else { Listen::Combination };
         }
