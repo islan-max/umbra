@@ -188,7 +188,7 @@ impl Page {
         let aspect = whole.width() / whole.height();
 
         // The options come from the right and the mouse moves over, always in the same size.
-        let open = self.section != 0 || self.selected.is_some();
+        let open = self.edit.loaded && (self.section != 0 || self.selected.is_some());
         let ease = |time: f32| 1.0 - (1.0 - time).powi(3);
         let open = ui.ctx().animate_bool_with_time_and_easing(Id::new("open"), open, 0.4, ease);
         let width = if self.section == 0 { COLUMN } else { WIDE_COLUMN };

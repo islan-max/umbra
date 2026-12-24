@@ -163,6 +163,20 @@ pub fn start(news: impl Fn(News) + Send + 'static, answer: impl Fn(Answer) + Sen
         let _watch = umbra_hid::watch(Box::new(move || {
             let _ = watcher.send(Mail::Look);
         }));
+        // Writing to the mouse takes seconds, and the battery still has to be shown: the orders have a thread
+        // of their own, and are done in the order they came.
+        let (work, orders) = channel::<Order>();
+        let worker = panel.clone();
+        spawn(move || {
+            for order in orders {
+                let result = match order.path {
+                    EXPORT => export(&order.body),
+                    IMPORT => import(&*worker),
+                    path => post(&*worker, path, &order.body),
+                };
+                let _ = post_box.send(Mail::Done(Answer { order, result }));
+            }
+        });
         let mut shown = None;
         let mut answers = Vec::new();
         loop {
@@ -187,17 +201,8 @@ pub fn start(news: impl Fn(News) + Send + 'static, answer: impl Fn(Answer) + Sen
                 match mail {
                     Mail::Look => {}
                     Mail::Done(done) => answers.push(done),
-                    // Writing to the mouse takes seconds, and the battery still has to be shown.
                     Mail::Do(order) => {
-                        let (panel, done) = (panel.clone(), post_box.clone());
-                        spawn(move || {
-                            let result = match order.path {
-                                EXPORT => export(&order.body),
-                                IMPORT => import(&*panel),
-                                path => post(&*panel, path, &order.body),
-                            };
-                            let _ = done.send(Mail::Done(Answer { order, result }));
-                        });
+                        let _ = work.send(order);
                     }
                 }
             }

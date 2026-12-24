@@ -80,7 +80,8 @@ struct Notice {
 #[derive(Default)]
 pub struct Edit {
     pub draft: Settings,
-    loaded: bool,
+    /// The draft came from what is saved. Before that, nothing can be changed.
+    pub loaded: bool,
     pub group: Option<Group>,
     /// The macro on the screen.
     pub chosen: Option<String>,
@@ -118,14 +119,14 @@ impl Edit {
 
     /// The profile that is saved, the first time it is known.
     pub fn follow(&mut self, news: &News) {
-        if !self.loaded && news.mouse.saved.is_some() {
+        if !self.loaded && !news.mouse.profiles.is_empty() {
+            self.loaded = true;
             self.load(news);
         }
     }
 
     fn load(&mut self, news: &News) {
         if let Some(saved) = &news.mouse.saved {
-            self.loaded = true;
             self.replace(saved.clone());
         }
     }

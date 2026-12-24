@@ -522,6 +522,36 @@ mod tests {
     }
 
     #[test]
+    fn only_a_profile_the_mouse_takes_is_exported() {
+        let (egui, mut state) = mouse_page();
+        click(&egui, &mut state, pos2(1080.0, 425.0));
+        wait(&egui, &mut state);
+        let export = pos2(745.0, 270.0); // one row lower than with a single profile
+        state.mouse.edit.draft.buttons[0] = mouse::settings::Button::new("off");
+        click(&egui, &mut state, export);
+        assert!(state.orders().is_empty());
+        state.mouse.edit.draft.buttons[0] = mouse::settings::Button::factory(0);
+        click(&egui, &mut state, export);
+        assert_eq!(state.orders()[0].path, crate::devices::EXPORT);
+    }
+
+    #[test]
+    fn nothing_changes_before_the_saved_profile_is_known() {
+        let (egui, mut state) = mouse_page();
+        let news = std::mem::take(&mut state.news);
+        state.mouse = Default::default();
+        let rate = pos2(730.0, 254.0); // "125 Hz"
+        click(&egui, &mut state, pos2(1080.0, 335.0));
+        wait(&egui, &mut state);
+        click(&egui, &mut state, rate);
+        assert_eq!(state.mouse.edit.draft, Default::default());
+        state.news = news;
+        wait(&egui, &mut state);
+        click(&egui, &mut state, rate);
+        assert_eq!(state.mouse.edit.draft.polling, 125);
+    }
+
+    #[test]
     fn labels_leave_when_the_options_take_their_room() {
         let (egui, mut state) = mouse_page();
         let smallest = vec2(900.0, 600.0);

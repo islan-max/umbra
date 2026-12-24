@@ -44,7 +44,11 @@ impl Edit {
             None => {}
         }
         match buttons(ui, [("Exportar", Kind::Plain), ("Importar", Kind::Plain)]) {
-            Some(0) => self.order(EXPORT, json!({ "name": current, "settings": self.draft })),
+            // A profile the mouse would refuse could not be imported again.
+            Some(0) => match self.draft.problem() {
+                Some(problem) => self.say(problem, false),
+                None => self.order(EXPORT, json!({ "name": current, "settings": self.draft })),
+            },
             Some(_) => self.order(IMPORT, json!({})),
             None => {}
         }
