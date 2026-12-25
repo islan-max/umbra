@@ -1,10 +1,13 @@
 //! Everything on the screen.
-use egui::{Align2, Color32, CornerRadius, Id, Painter, Rect, Response, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use std::time::Instant;
 
-use crate::devices::{Light, News, Status};
-use crate::mouse;
+use egui::{Align2, Color32, CornerRadius, Id, Painter, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+
+use crate::devices::{Answer, Light, News, Order, Status};
+use crate::mouse::{self, edit::Listen, edit::Press};
 use crate::stage::Picture;
 use crate::theme::*;
+use crate::widgets::hover;
 
 pub struct Device {
     kind: &'static str,
@@ -73,6 +76,41 @@ impl State {
 
     fn open(&mut self, device: Option<usize>) {
         (self.device, self.section) = (device, 0);
+        self.mouse.edit.rest();
+    }
+
+    pub fn answer(&mut self, answer: Answer) {
+        self.mouse.edit.receive(answer, &self.news);
+    }
+
+    /// What the devices have to do.
+    pub fn orders(&mut self) -> Vec<Order> {
+        std::mem::take(&mut self.mouse.edit.orders)
+    }
+
+    /// The keyboard is being recorded, so its keys do nothing on the screen.
+    pub fn listening(&self) -> bool {
+        self.mouse.edit.listen != Listen::Off
+    }
+
+    pub fn hear(&mut self, key: u8, down: bool) {
+        let at = Instant::now();
+        self.mouse.edit.keys.push(Press { key, down, at });
+    }
+
+    /// A device is receiving something that should not stop in the middle.
+    pub fn busy(&self) -> bool {
+        self.mouse.edit.busy
+    }
+
+    /// Another program took the keyboard.
+    pub fn quiet(&mut self) {
+        self.mouse.edit.quiet();
+    }
+
+    /// Where each message of the mouse is counted, while someone wants to know.
+    pub fn meter(&mut self) -> Option<&mut mouse::Meter> {
+        Some(&mut self.mouse.edit.meter).filter(|meter| meter.on)
     }
 }
 
@@ -88,10 +126,6 @@ fn round(radius: f32) -> CornerRadius {
     CornerRadius::same(radius as u8)
 }
 
-pub fn hover(ui: &Ui, response: &Response) -> f32 {
-    ui.animate_bool_with_time(response.id, response.hovered(), 0.12)
-}
-
 pub fn draw(ui: &mut Ui, state: &mut State, maximized: bool) -> After {
     let radius = if maximized { 0.0 } else { RADIUS };
     let window = ui.ctx().content_rect();
@@ -105,13 +139,16 @@ pub fn draw(ui: &mut Ui, state: &mut State, maximized: bool) -> After {
         TEXT,
     );
     let sheet = Rect::from_min_max(window.min + vec2(EDGE, TOP), window.max - vec2(MENU, EDGE));
-    p.rect_filled(sheet, round((radius - EDGE).max(10.0)), SHEET);
+    let inside = round((radius - EDGE).max(10.0));
+    p.rect_filled(sheet, inside, SHEET);
 
     menu(ui, state, Rect::from_min_max(pos2(sheet.right(), window.top()), window.max));
     match state.device {
         None => home(ui, state, sheet),
-        Some(0) if state.section == 0 => {
-            state.picture = Some(state.mouse.draw(ui, sheet, &state.news.mouse, state.accent));
+        Some(0) => {
+            let picture = state.mouse.draw(ui, sheet, &mut state.section, &state.news, state.accent);
+            state.picture = Some(picture);
+            state.mouse.edit.ask(ui, sheet, inside);
         }
         Some(device) => section(&p, state, &DEVICES[device], sheet),
     }
@@ -229,6 +266,10 @@ fn menu(ui: &mut Ui, state: &mut State, side: Rect) {
             state.section = i;
         }
     }
+    if state.device == Some(0) {
+        let rest = Rect::from_min_max(pos2(side.left(), y), side.max);
+        state.mouse.edit.footer(ui, rest, &state.news);
+    }
     if let Some(device) = open {
         state.open(device);
     }
@@ -295,6 +336,10 @@ mod tests {
     use egui::{Event, PointerButton, Pos2, RawInput};
 
     fn click(egui: &egui::Context, state: &mut State, pos: Pos2) -> After {
+        click_in(vec2(1180.0, 740.0), egui, state, pos)
+    }
+
+    fn click_in(window: egui::Vec2, egui: &egui::Context, state: &mut State, pos: Pos2) -> After {
         let button = |pressed| Event::PointerButton {
             pos,
             button: PointerButton::Primary,
@@ -304,7 +349,7 @@ mod tests {
         let mut result = After::Nothing;
         for events in [vec![Event::PointerMoved(pos)], vec![button(true)], vec![button(false)]] {
             let input = RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1180.0, 740.0))),
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, window)),
                 events,
                 ..Default::default()
             };
@@ -377,5 +422,225 @@ mod tests {
         }
         assert!(turns.is_sorted() && turns[0] < 0.5, "{turns:?}");
         assert_eq!(turns.last(), Some(&1.0));
+    }
+
+    /// The mouse page open, with factory settings saved and already in the mouse.
+    fn mouse_page() -> (egui::Context, State) {
+        let egui = egui::Context::default();
+        fonts(&egui).unwrap();
+        let mut state = State::new();
+        style(&egui, state.accent);
+        let mouse = &mut state.news.mouse;
+        mouse.profiles = vec!["Meu perfil".into(), "Jogo".into()];
+        mouse.saved = Some(Default::default());
+        mouse.applied = mouse.saved.clone();
+        state.news.statuses[0].light = Light::On;
+        click(&egui, &mut state, pos2(1080.0, 168.0));
+        (egui, state)
+    }
+
+    /// Clicks on nothing until the animations end.
+    fn wait(egui: &egui::Context, state: &mut State) {
+        for _ in 0..12 {
+            click(egui, state, pos2(1080.0, 60.0));
+        }
+    }
+
+    const APPLY: Pos2 = pos2(1080.0, 710.0);
+
+    #[test]
+    fn a_new_function_goes_to_the_mouse_once() {
+        let (egui, mut state) = mouse_page();
+        click(&egui, &mut state, APPLY);
+        assert!(state.orders().is_empty()); // nothing to send
+
+        click(&egui, &mut state, pos2(180.0, 233.0));
+        wait(&egui, &mut state);
+        // "Clique do meio", and then something the mouse can not take: no left click at all.
+        click(&egui, &mut state, pos2(800.0, 218.0));
+        assert_eq!(state.mouse.edit.draft.buttons[0].action, "middle");
+        click(&egui, &mut state, APPLY);
+        assert!(state.orders().is_empty() && !state.busy());
+
+        // "Clique esquerdo", and "Clique direito" on another button.
+        click(&egui, &mut state, pos2(800.0, 138.0));
+        click(&egui, &mut state, pos2(90.0, 415.0));
+        wait(&egui, &mut state);
+        assert_eq!(state.mouse.selected(), Some(3));
+        click(&egui, &mut state, pos2(800.0, 178.0));
+        click(&egui, &mut state, APPLY);
+        click(&egui, &mut state, APPLY);
+        let mut orders = state.orders();
+        assert_eq!(orders.len(), 1);
+        assert!(state.busy());
+        let order = orders.remove(0);
+        assert_eq!(order.path, "api/apply");
+        assert_eq!(order.body["settings"]["buttons"][3]["action"], "right");
+
+        state.news.mouse.applied = Some(state.mouse.edit.draft.clone());
+        let result = Ok(serde_json::json!({ "ok": true }));
+        state.answer(Answer { order, result });
+        click(&egui, &mut state, APPLY);
+        assert!(!state.busy() && state.orders().is_empty());
+    }
+
+    #[test]
+    fn keys_are_heard_only_while_a_combination_is_wanted() {
+        let (egui, mut state) = mouse_page();
+        click(&egui, &mut state, pos2(180.0, 233.0));
+        wait(&egui, &mut state);
+        assert!(!state.listening());
+        click(&egui, &mut state, pos2(800.0, 378.0)); // "Tecla ou combinação"
+        click(&egui, &mut state, pos2(800.0, 160.0)); // the box
+        assert!(state.listening());
+        for (key, down) in [(0xE4, true), (0xE1, true), (0xE1, false), (0x06, true)] {
+            state.hear(key, down);
+        }
+        wait(&egui, &mut state);
+        assert!(!state.listening());
+        let button = &state.mouse.edit.draft.buttons[0];
+        assert_eq!((button.mods, button.key), (Some(1), Some(0x06)));
+    }
+
+    #[test]
+    fn a_macro_recorded_for_a_button_goes_with_it() {
+        let (egui, mut state) = mouse_page();
+        // "Lateral da frente", "Macro" and "Nova macro", that opens its own section.
+        click(&egui, &mut state, pos2(152.0, 417.0));
+        wait(&egui, &mut state);
+        click(&egui, &mut state, pos2(800.0, 578.0));
+        click(&egui, &mut state, pos2(800.0, 138.0));
+        wait(&egui, &mut state);
+        assert_eq!(state.section, mouse::MACROS);
+        let record = pos2(760.0, 448.0);
+        click(&egui, &mut state, record);
+        assert!(state.listening());
+        state.hear(0x04, true);
+        state.hear(0x04, false);
+        click(&egui, &mut state, record);
+        assert!(!state.listening());
+        click(&egui, &mut state, APPLY);
+        let order = state.orders().remove(0);
+        let settings = &order.body["settings"];
+        assert_eq!(settings["buttons"][3]["macro"], settings["macros"][0]["id"]);
+        assert_eq!(settings["macros"][0]["events"].as_array().unwrap().len(), 2);
+        state.news.mouse.applied = Some(state.mouse.edit.draft.clone());
+        let result = Ok(serde_json::json!({ "ok": true }));
+        state.answer(Answer { order, result });
+
+        // Back to a key, pressed in the box of "Tecla ou combinação".
+        click(&egui, &mut state, pos2(1080.0, 275.0));
+        wait(&egui, &mut state);
+        click(&egui, &mut state, pos2(152.0, 417.0));
+        wait(&egui, &mut state);
+        click(&egui, &mut state, pos2(800.0, 378.0));
+        click(&egui, &mut state, pos2(800.0, 160.0));
+        state.hear(0x28, true);
+        state.hear(0x28, false);
+        wait(&egui, &mut state);
+        click(&egui, &mut state, APPLY);
+        let button = &state.orders()[0].body["settings"]["buttons"][3];
+        assert_eq!(*button, serde_json::json!({ "action": "key", "mods": 0, "key": 0x28 }));
+    }
+
+    #[test]
+    fn the_rate_is_sent() {
+        let (egui, mut state) = mouse_page();
+        click(&egui, &mut state, pos2(1080.0, 335.0));
+        wait(&egui, &mut state);
+        for (x, rate) in [(856.0, 500), (928.0, 1000)] {
+            state.mouse.edit.draft.polling = 125;
+            click(&egui, &mut state, pos2(x, 254.0));
+            click(&egui, &mut state, APPLY);
+            assert_eq!(state.mouse.edit.draft.polling, rate);
+            state.mouse.edit.busy = false;
+        }
+        assert_eq!(state.orders()[0].body["settings"]["polling"], 500);
+    }
+
+    #[test]
+    fn changing_the_profile_asks_before_losing_changes() {
+        let (egui, mut state) = mouse_page();
+        click(&egui, &mut state, pos2(1080.0, 425.0));
+        wait(&egui, &mut state);
+        click(&egui, &mut state, pos2(800.0, 178.0));
+        assert_eq!(state.orders()[0].body["index"], 1);
+
+        state.mouse.edit.draft.polling = 125;
+        click(&egui, &mut state, pos2(800.0, 178.0));
+        assert!(state.orders().is_empty() && state.mouse.edit.question.is_some());
+        // "Cancelar", and then "Descartar".
+        click(&egui, &mut state, pos2(420.0, 422.0));
+        assert!(state.orders().is_empty() && state.mouse.edit.question.is_none());
+        click(&egui, &mut state, pos2(800.0, 178.0));
+        click(&egui, &mut state, pos2(580.0, 422.0));
+        assert_eq!(state.orders()[0].body["index"], 1);
+    }
+
+    #[test]
+    fn only_a_profile_the_mouse_takes_is_exported() {
+        let (egui, mut state) = mouse_page();
+        click(&egui, &mut state, pos2(1080.0, 425.0));
+        wait(&egui, &mut state);
+        let export = pos2(745.0, 270.0); // one row lower than with a single profile
+        state.mouse.edit.draft.buttons[0] = mouse::settings::Button::new("off");
+        click(&egui, &mut state, export);
+        assert!(state.orders().is_empty());
+        state.mouse.edit.draft.buttons[0] = mouse::settings::Button::factory(0);
+        click(&egui, &mut state, export);
+        assert_eq!(state.orders()[0].path, crate::devices::EXPORT);
+    }
+
+    #[test]
+    fn nothing_changes_before_the_saved_profile_is_known() {
+        let (egui, mut state) = mouse_page();
+        let news = std::mem::take(&mut state.news);
+        state.mouse = Default::default();
+        let rate = pos2(730.0, 254.0); // "125 Hz"
+        click(&egui, &mut state, pos2(1080.0, 335.0));
+        wait(&egui, &mut state);
+        click(&egui, &mut state, rate);
+        assert_eq!(state.mouse.edit.draft, Default::default());
+        state.news = news;
+        wait(&egui, &mut state);
+        click(&egui, &mut state, rate);
+        assert_eq!(state.mouse.edit.draft.polling, 125);
+    }
+
+    #[test]
+    fn labels_leave_when_the_options_take_their_room() {
+        let (egui, mut state) = mouse_page();
+        let smallest = vec2(900.0, 600.0);
+        let mut click = |x, y| {
+            click_in(smallest, &egui, &mut state, pos2(x, y));
+            for _ in 0..12 {
+                click_in(smallest, &egui, &mut state, pos2(790.0, 60.0)); // until the animations end
+            }
+            state.mouse.selected()
+        };
+        // "Lateral da frente", and then where "Lateral de trás" would be over the mouse.
+        assert_eq!(click(111.0, 346.0), Some(3));
+        assert_ne!(click(98.0, 478.0), Some(4));
+    }
+
+    #[test]
+    fn every_section_draws_with_a_macro_in_it() {
+        let (egui, mut state) = mouse_page();
+        let edit = &mut state.mouse.edit;
+        let id = edit.add_macro();
+        let step = |down| mouse::settings::Step {
+            key: 0x04,
+            down,
+            delay: 10,
+        };
+        edit.draft.macros[0].events = vec![step(true), step(false)];
+        edit.draft.buttons[4] = mouse::settings::Button::of_macro(&id);
+        for row in 0..6 {
+            click(&egui, &mut state, pos2(1080.0, 275.0 + 30.0 * row as f32));
+            wait(&egui, &mut state);
+            assert_eq!(state.section, row);
+            assert!(state.picture.take().is_some());
+        }
+        assert!(!state.listening() && state.meter().is_none());
     }
 }

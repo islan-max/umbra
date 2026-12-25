@@ -3190,6 +3190,7 @@ dependencies = [
  "egui",
  "egui-directx11",
  "egui-winit",
+ "serde",
  "serde_json",
  "umbra-core",
  "umbra-gfx",

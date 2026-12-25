@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod devices;
+mod files;
 mod frame;
 mod gpu;
 mod mouse;
@@ -10,8 +11,10 @@ mod shadow;
 mod stage;
 mod theme;
 mod ui;
+mod widgets;
 
 use std::error::Error;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use egui::ViewportId;
@@ -20,9 +23,10 @@ use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MessageBoxW};
 use windows::core::{HSTRING, w};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition};
-use winit::event::{StartCause, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
-use winit::platform::windows::{CornerPreference, WindowAttributesExtWindows};
+use winit::event::{DeviceEvent, DeviceId, StartCause, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, DeviceEvents, EventLoop, EventLoopProxy};
+use winit::keyboard::PhysicalKey;
+use winit::platform::windows::{CornerPreference, DeviceIdExtWindows, WindowAttributesExtWindows};
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::{Window, WindowId};
 
@@ -33,9 +37,12 @@ use ui::After;
 /// What reaches the screen from outside.
 pub enum Event {
     Devices(Box<devices::News>),
+    Answer(Box<devices::Answer>),
     Colors,
 }
 
+/// The receiver of the mouse, among everything that moves the pointer.
+const RECEIVER: &str = "VID_1D57&PID_FA60";
 /// The shadow comes once Windows finished its animation of the window.
 const SHADOW_WAIT: Duration = Duration::from_millis(220);
 
@@ -55,12 +62,15 @@ struct Umbra {
     state: ui::State,
     shade_at: Option<Instant>,
     draw_at: Option<Instant>,
+    /// The person closed it while a device was busy.
+    leaving: bool,
 }
 
 impl Screen {
-    fn new(window: &Window, handle: HWND) -> Result<Self, Box<dyn Error>> {
+    fn new(window: &Window, handle: HWND, accent: egui::Color32) -> Result<Self, Box<dyn Error>> {
         let egui = egui::Context::default();
         theme::fonts(&egui)?;
+        theme::style(&egui, accent);
         let size = window.inner_size();
         let gpu = Gpu::new(handle, size.width, size.height)?;
         Ok(Self {
@@ -97,13 +107,16 @@ impl Umbra {
         };
         let handle = HWND(raw.hwnd.get() as _);
         frame::attach(handle, proxy);
+        files::OWNER.store(raw.hwnd.get(), Ordering::Relaxed);
+        let state = ui::State::new();
         let mut umbra = Self {
-            screen: Some(Screen::new(&window, handle)?),
+            screen: Some(Screen::new(&window, handle, state.accent)?),
             window,
             handle,
-            state: ui::State::new(),
+            state,
             shade_at: None,
             draw_at: None,
+            leaving: false,
         };
         umbra.shade();
         Ok(umbra)
@@ -112,7 +125,7 @@ impl Umbra {
     /// Keeps the shadow behind the window, or takes it away.
     fn shade(&mut self) {
         let Some(screen) = &mut self.screen else { return };
-        if self.window.is_minimized() == Some(true) || self.window.is_maximized() {
+        if self.leaving || self.window.is_minimized() == Some(true) || self.window.is_maximized() {
             self.shade_at = None;
             if std::mem::take(&mut screen.shaded) {
                 screen.shadow.hide();
@@ -122,6 +135,15 @@ impl Umbra {
             screen.shaded = screen.shadow.follow(self.handle).is_ok();
         } else if self.shade_at.is_none() {
             self.shade_at = Some(Instant::now() + SHADOW_WAIT);
+        }
+    }
+
+    /// Goes away from the screen, but ends only after the device answers.
+    fn leave(&mut self) {
+        self.leaving = true;
+        self.window.set_visible(false);
+        if let Some(screen) = &mut self.screen {
+            screen.shadow.hide();
         }
     }
 
@@ -156,7 +178,7 @@ impl Umbra {
             return Ok(after);
         }
         self.screen = None;
-        self.screen = Some(Screen::new(&self.window, self.handle)?);
+        self.screen = Some(Screen::new(&self.window, self.handle, self.state.accent)?);
         self.shade();
         self.draw()
     }
@@ -165,6 +187,21 @@ impl Umbra {
         let Some(screen) = &mut self.screen else {
             return Ok(After::Nothing);
         };
+        if let WindowEvent::KeyboardInput {
+            event: key, is_synthetic, ..
+        } = &event
+            && self.state.listening()
+        {
+            if let PhysicalKey::Code(code) = key.physical_key
+                && let Some(number) = names::number(code)
+                && !key.repeat
+                && !is_synthetic
+            {
+                self.state.hear(number, key.state.is_pressed());
+                self.window.request_redraw();
+            }
+            return Ok(After::Nothing);
+        }
         let response = screen.input.on_window_event(&self.window, &event);
         match event {
             WindowEvent::CloseRequested => return Ok(After::Close),
@@ -184,6 +221,7 @@ impl Umbra {
                 self.shade();
             }
             WindowEvent::Moved(_) | WindowEvent::Focused(true) => self.shade(),
+            WindowEvent::Focused(false) => self.state.quiet(),
             _ => {}
         }
         if response.repaint {
@@ -196,16 +234,33 @@ impl Umbra {
 struct App {
     proxy: EventLoopProxy<Event>,
     umbra: Option<Umbra>,
+    order: Option<Box<dyn Fn(devices::Order)>>,
+    /// Hearing every message of the mouse, and whether each device is the one being tested.
+    measuring: bool,
+    movers: Vec<(DeviceId, bool)>,
     failure: Option<Box<dyn Error>>,
 }
 
 impl App {
     fn finish(&mut self, el: &ActiveEventLoop, result: Result<After, Box<dyn Error>>) {
-        let Some(umbra) = &self.umbra else { return };
+        let Some(umbra) = &mut self.umbra else { return };
+        if let Some(order) = &self.order {
+            umbra.state.orders().into_iter().for_each(order);
+        }
+        let measuring = umbra.state.meter().is_some();
+        if measuring != self.measuring {
+            self.measuring = measuring;
+            el.listen_device_events(if measuring {
+                DeviceEvents::WhenFocused
+            } else {
+                DeviceEvents::Never
+            });
+        }
         match result {
             Ok(After::Nothing) => {}
             Ok(After::Minimize) => umbra.window.set_minimized(true),
             Ok(After::Maximize) => umbra.window.set_maximized(!umbra.window.is_maximized()),
+            Ok(After::Close) if umbra.state.busy() => umbra.leave(),
             Ok(After::Close) => el.exit(),
             Err(error) => {
                 self.failure = Some(error);
@@ -221,10 +276,17 @@ impl ApplicationHandler<Event> for App {
             Ok(umbra) => {
                 umbra.window.request_redraw();
                 self.umbra = Some(umbra);
-                let proxy = self.proxy.clone();
-                devices::start(move |news| {
-                    let _ = proxy.send_event(Event::Devices(Box::new(news)));
-                });
+                // Up to a thousand messages a second, that only one test needs.
+                el.listen_device_events(DeviceEvents::Never);
+                let (proxy, other) = (self.proxy.clone(), self.proxy.clone());
+                self.order = Some(Box::new(devices::start(
+                    move |news| {
+                        let _ = proxy.send_event(Event::Devices(Box::new(news)));
+                    },
+                    move |answer| {
+                        let _ = other.send_event(Event::Answer(Box::new(answer)));
+                    },
+                )));
             }
             Err(error) => {
                 self.failure = Some(error);
@@ -247,16 +309,25 @@ impl ApplicationHandler<Event> for App {
         }
     }
 
-    fn user_event(&mut self, _: &ActiveEventLoop, event: Event) {
+    fn user_event(&mut self, el: &ActiveEventLoop, event: Event) {
         let Some(umbra) = &mut self.umbra else { return };
         match event {
             Event::Devices(news) => umbra.state.news = *news,
+            Event::Answer(answer) => {
+                umbra.state.answer(*answer);
+                if umbra.leaving && !umbra.state.busy() {
+                    return el.exit();
+                }
+            }
             Event::Colors => {
                 let accent = theme::accent();
                 if accent == umbra.state.accent {
                     return;
                 }
                 umbra.state.accent = accent;
+                if let Some(screen) = &umbra.screen {
+                    theme::style(&screen.egui, accent);
+                }
             }
         }
         umbra.window.request_redraw();
@@ -266,6 +337,23 @@ impl ApplicationHandler<Event> for App {
         if let Some(umbra) = &mut self.umbra {
             let result = umbra.event(event);
             self.finish(el, result);
+        }
+    }
+
+    fn device_event(&mut self, _: &ActiveEventLoop, device: DeviceId, event: DeviceEvent) {
+        let DeviceEvent::MouseMotion { .. } = event else { return };
+        let Some(meter) = self.umbra.as_mut().and_then(|umbra| umbra.state.meter()) else {
+            return;
+        };
+        let known = self.movers.iter().find(|(known, _)| *known == device).map(|(_, right)| *right);
+        let right = known.unwrap_or_else(|| {
+            let name = device.persistent_identifier().unwrap_or_default();
+            let right = name.to_uppercase().contains(RECEIVER);
+            self.movers.push((device, right));
+            right
+        });
+        if right {
+            meter.hear(Instant::now());
         }
     }
 
@@ -280,6 +368,9 @@ fn run() -> Result<(), Box<dyn Error>> {
     let mut app = App {
         proxy: el.create_proxy(),
         umbra: None,
+        order: None,
+        measuring: false,
+        movers: Vec::new(),
         failure: None,
     };
     el.run_app(&mut app)?;
@@ -287,6 +378,9 @@ fn run() -> Result<(), Box<dyn Error>> {
 }
 
 fn main() {
+    if files::serve() {
+        return;
+    }
     if let Err(error) = run() {
         let message = HSTRING::from(format!("Não foi possível abrir o Umbra.\n\n{error}"));
         unsafe { MessageBoxW(None, &message, w!("Umbra"), MB_ICONERROR) };
