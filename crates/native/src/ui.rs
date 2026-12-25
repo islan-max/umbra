@@ -503,6 +503,62 @@ mod tests {
     }
 
     #[test]
+    fn a_macro_recorded_for_a_button_goes_with_it() {
+        let (egui, mut state) = mouse_page();
+        // "Lateral da frente", "Macro" and "Nova macro", that opens its own section.
+        click(&egui, &mut state, pos2(152.0, 417.0));
+        wait(&egui, &mut state);
+        click(&egui, &mut state, pos2(800.0, 578.0));
+        click(&egui, &mut state, pos2(800.0, 138.0));
+        wait(&egui, &mut state);
+        assert_eq!(state.section, mouse::MACROS);
+        let record = pos2(760.0, 448.0);
+        click(&egui, &mut state, record);
+        assert!(state.listening());
+        state.hear(0x04, true);
+        state.hear(0x04, false);
+        click(&egui, &mut state, record);
+        assert!(!state.listening());
+        click(&egui, &mut state, APPLY);
+        let order = state.orders().remove(0);
+        let settings = &order.body["settings"];
+        assert_eq!(settings["buttons"][3]["macro"], settings["macros"][0]["id"]);
+        assert_eq!(settings["macros"][0]["events"].as_array().unwrap().len(), 2);
+        state.news.mouse.applied = Some(state.mouse.edit.draft.clone());
+        let result = Ok(serde_json::json!({ "ok": true }));
+        state.answer(Answer { order, result });
+
+        // Back to a key, pressed in the box of "Tecla ou combinação".
+        click(&egui, &mut state, pos2(1080.0, 275.0));
+        wait(&egui, &mut state);
+        click(&egui, &mut state, pos2(152.0, 417.0));
+        wait(&egui, &mut state);
+        click(&egui, &mut state, pos2(800.0, 378.0));
+        click(&egui, &mut state, pos2(800.0, 160.0));
+        state.hear(0x28, true);
+        state.hear(0x28, false);
+        wait(&egui, &mut state);
+        click(&egui, &mut state, APPLY);
+        let button = &state.orders()[0].body["settings"]["buttons"][3];
+        assert_eq!(*button, serde_json::json!({ "action": "key", "mods": 0, "key": 0x28 }));
+    }
+
+    #[test]
+    fn the_rate_is_sent() {
+        let (egui, mut state) = mouse_page();
+        click(&egui, &mut state, pos2(1080.0, 335.0));
+        wait(&egui, &mut state);
+        for (x, rate) in [(856.0, 500), (928.0, 1000)] {
+            state.mouse.edit.draft.polling = 125;
+            click(&egui, &mut state, pos2(x, 254.0));
+            click(&egui, &mut state, APPLY);
+            assert_eq!(state.mouse.edit.draft.polling, rate);
+            state.mouse.edit.busy = false;
+        }
+        assert_eq!(state.orders()[0].body["settings"]["polling"], 500);
+    }
+
+    #[test]
     fn changing_the_profile_asks_before_losing_changes() {
         let (egui, mut state) = mouse_page();
         click(&egui, &mut state, pos2(1080.0, 425.0));
