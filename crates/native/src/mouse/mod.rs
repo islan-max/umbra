@@ -1,6 +1,7 @@
 //! The mouse in 3D, with what each button does, and its options at the side.
 mod buttons;
 pub mod edit;
+mod labels;
 mod macros;
 mod profiles;
 mod sensor;
@@ -74,8 +75,10 @@ pub const BUTTONS: [(&str, &str, View); 6] = [
 const UNDERNEATH: usize = 5;
 
 const LABEL: egui::Vec2 = vec2(148.0, 46.0);
-/// Buttons with the label on the left and on the right, from top to bottom.
-const SIDES: [[usize; 3]; 2] = [[0, 3, 4], [1, 2, 5]];
+/// From the label, the line goes this much to the side before going to the button.
+const STUB: f32 = 18.0;
+/// The buttons at the left of the mouse from top to bottom, and then the others.
+const TAB_ORDER: [usize; 6] = [0, 3, 4, 1, 2, 5];
 /// The least width for the labels at both sides and the mouse between them.
 const ROOM: f32 = 2.0 * LABEL.x + 250.0;
 const ROWS: [f32; 3] = [0.20, 0.50, 0.78];
@@ -97,6 +100,7 @@ pub struct Page {
     trip: Option<(f64, View)>,
     zoom: f32,
     dots: Option<Dots>,
+    places: labels::Places,
     selected: Option<usize>,
     /// The section in the last picture.
     section: usize,
@@ -111,6 +115,7 @@ impl Default for Page {
             trip: None,
             zoom: 1.0,
             dots: None,
+            places: labels::USUAL,
             selected: None,
             section: 0,
             edit: Edit::default(),
@@ -295,31 +300,34 @@ impl Page {
         let mut pointed = None;
         let now = ui.input(|input| input.time);
         let scale = ui.ctx().pixels_per_point();
-        for (side, buttons) in SIDES.into_iter().enumerate() {
-            let reach = (area.width().min(area.height() * SPREAD) - LABEL.x) / 2.0 - EDGE;
-            let x = area.center().x + if side == 0 { -reach } else { reach };
-            for (button, row) in buttons.into_iter().zip(ROWS) {
-                let card = Rect::from_center_size(pos2(x, area.top() + area.height() * row), LABEL).round_to_pixels(scale);
-                let label = ui.interact(card, Id::new(("button", button)), Sense::click());
-                if label.contains_pointer() {
-                    pointed = Some(button);
-                    ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-                }
-                if label.clicked() {
-                    self.select(Some(button), now);
-                }
-                let hot = hover(ui, &label);
-                let edge = if side == 0 { card.right_center() } else { card.left_center() };
-                let on = self.selected == Some(button);
-                wire(p, edge, dots[button], on, accent);
-                let fill = CARD.lerp_to_gamma(CARD_HOVER, if on { 1.0 } else { hot });
-                let border = Stroke::new(1.0, if on { accent } else { BORDER });
-                p.rect(card, 10, fill, border, StrokeKind::Inside);
-                let action = names::button(&self.edit.draft.buttons[button], &self.edit.draft);
-                for (text, font, color, y) in [(BUTTONS[button].0, text(11.5), DIM, 14.0), (&action, semibold(13.5), TEXT, 31.0)] {
-                    let line = fitted(p, text, font, color, LABEL.x - 24.0);
-                    p.galley(card.min + vec2(12.0, y - line.size().y / 2.0), line, color);
-                }
+        self.places = labels::arrange(self.places, &starts(area), &dots.map(|(dot, _)| dot));
+        for button in TAB_ORDER {
+            let (side, row) = (self.places[button] / 3, ROWS[self.places[button] % 3]);
+            // It slides to another row, and to the other side it fades: crossing over the mouse would be confusing.
+            let row = ui.ctx().animate_value_with_time(Id::new(("row", button, side)), row, 0.2);
+            let passed = ui.ctx().animate_value_with_time(Id::new(("side", button)), side as f32, 0.25);
+            let mut p = p.clone();
+            p.multiply_opacity(1.0 - (passed - side as f32).abs());
+
+            let card = Rect::from_center_size(place(area, side, row), LABEL).round_to_pixels(scale);
+            let label = ui.interact(card, Id::new(("button", button)), Sense::click());
+            if label.contains_pointer() {
+                pointed = Some(button);
+                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+            }
+            if label.clicked() {
+                self.select(Some(button), now);
+            }
+            let hot = hover(ui, &label);
+            let on = self.selected == Some(button);
+            wire(&p, card.center(), side, dots[button], on, accent);
+            let fill = CARD.lerp_to_gamma(CARD_HOVER, if on { 1.0 } else { hot });
+            let border = Stroke::new(1.0, if on { accent } else { BORDER });
+            p.rect(card, 10, fill, border, StrokeKind::Inside);
+            let action = names::button(&self.edit.draft.buttons[button], &self.edit.draft);
+            for (text, font, color, y) in [(BUTTONS[button].0, text(11.5), DIM, 14.0), (&action, semibold(13.5), TEXT, 31.0)] {
+                let line = fitted(&p, text, font, color, LABEL.x - 24.0);
+                p.galley(card.min + vec2(12.0, y - line.size().y / 2.0), line, color);
             }
         }
         pointed
@@ -389,11 +397,28 @@ impl Page {
     }
 }
 
+/// The middle of a label. `side` is 0 at the left and 1 at the right.
+fn place(area: Rect, side: usize, row: f32) -> Pos2 {
+    let reach = (area.width().min(area.height() * SPREAD) - LABEL.x) / 2.0 - EDGE;
+    let x = if side == 0 { -reach } else { reach };
+    pos2(area.center().x + x, area.top() + area.height() * row)
+}
+
+/// From the middle of a label to where its line starts and where it leaves for the button.
+fn line_of(label: Pos2, side: usize) -> [Pos2; 2] {
+    let inward = if side == 0 { 1.0 } else { -1.0 };
+    [LABEL.x / 2.0, LABEL.x / 2.0 + STUB].map(|x| label + vec2(x * inward, 0.0))
+}
+
+fn starts(area: Rect) -> [Pos2; 6] {
+    std::array::from_fn(|at| line_of(place(area, at / 3, ROWS[at % 3]), at / 3)[1])
+}
+
 /// The line from a label to its button, dashed when the button is on the other side.
-fn wire(p: &Painter, from: Pos2, (to, hidden): (Pos2, bool), on: bool, accent: Color32) {
+fn wire(p: &Painter, label: Pos2, side: usize, (to, hidden): (Pos2, bool), on: bool, accent: Color32) {
     let fade = if hidden { 0.35 } else { 1.0 };
     let color = if on { accent } else { Color32::from_white_alpha(66) }.gamma_multiply(fade);
-    let elbow = from + vec2(18.0 * (to.x - from.x).signum(), 0.0);
+    let [from, elbow] = line_of(label, side);
     let stroke = Stroke::new(if on { 1.5 } else { 1.0 }, color);
     // A dark edge, so it shows over the white mouse too.
     let shade = |width: f32| Stroke::new(width, Color32::from_black_alpha(90).gamma_multiply(fade));
