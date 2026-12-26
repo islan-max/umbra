@@ -71,6 +71,15 @@ pub(crate) struct Material {
     pub surface: Surface,
     #[serde(default)]
     pub emissive_factor: Vec3,
+    #[serde(default)]
+    pub extras: Extras,
+}
+
+/// What the format has no name for.
+#[derive(Clone, Default, Deserialize)]
+pub(crate) struct Extras {
+    /// Relief of the plastic: 0 is smooth, 1 has rows of dots, 2 is like leather.
+    pub skin: f32,
 }
 
 #[derive(Clone, Deserialize)]
@@ -293,6 +302,38 @@ mod tests {
         let camera = Camera::new(&ABOVE, model.middle, 1.4);
         assert!(model.covers(&camera, model.point("anchor_5").unwrap(), model.part("button_dpi").unwrap()));
         assert_eq!(model.pick(&camera, [0.01, 0.01]), None);
+    }
+
+    #[test]
+    fn the_controller_has_a_part_for_each_control_and_light() {
+        let model = Model::new(include_bytes!("../../app/models/controller.glb")).unwrap();
+        for name in [
+            "button_y",
+            "button_x",
+            "button_a",
+            "button_b",
+            "button_ps",
+            "button_share",
+            "button_options",
+            "dpad_up",
+            "dpad_down",
+            "dpad_left",
+            "dpad_right",
+            "stick_left",
+            "stick_right",
+            "bumper_left",
+            "bumper_right",
+            "trigger_left",
+            "trigger_right",
+            "touchpad",
+            "light",
+            "light_pad",
+        ] {
+            assert!(model.part(name).is_some(), "{name}");
+        }
+        let place = |name| model.corners(model.part(name).unwrap())[0];
+        assert!(place("button_y")[2] < place("button_a")[2]); // Y is farther from the hands
+        assert!(place("button_x")[0] < place("button_b")[0]);
     }
 
     #[test]

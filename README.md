@@ -41,6 +41,9 @@ Luz da cena 3D baseada na do [three.js](https://threejs.org) (MIT).
 Modelo 3D do mouse feito a partir de [Razer Basilisk V3](https://sketchfab.com/3d-models/razer-basilisk-v3-02ea1e3f51e34b59ab0140fb85a6b191),
 de thegraphicsgeek ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), com corpo e peças refeitos.
 
+Modelo 3D do controle feito a partir de [DualShock 4 PlayStation Controller](https://sketchfab.com/3d-models/dualshock-4-playstation-controller-e3c2f0dc16524fc19cdde45bad1de1a9),
+de shaielwolf ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), com cores, letras, etiqueta e luzes refeitas.
+
 ## Licença
 
 [MIT](LICENSE)

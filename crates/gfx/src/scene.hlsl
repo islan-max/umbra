@@ -15,6 +15,8 @@ cbuffer Part : register(b1) {
     float roughness;
     float3 glow;
     float metal;
+    float3 place;
+    float skin;         // 1: rows of dots; 2: leather
 };
 
 Texture2D shadow : register(t0);
@@ -24,6 +26,7 @@ struct Pixel {
     float4 at : SV_Position;
     centroid float3 world : TEXCOORD0;
     centroid float3 normal : TEXCOORD1;
+    centroid float3 local : TEXCOORD2;  // in the model, before it turns over
 };
 
 static const float PI = 3.14159265;
@@ -105,12 +108,34 @@ float3 film(float3 c) {
     return c <= 0.0031308 ? c * 12.92 : 1.055 * pow(c, 1 / 2.4) - 0.055;
 }
 
+/// A direction that changes smoothly from place to place, without a pattern.
+float3 wander(float3 at) {
+    float3 cell = floor(at), f = at - cell, sum = 0;
+    f = f * f * (3 - 2 * f);
+    for (int i = 0; i < 8; i++) {
+        float3 corner = float3(i & 1, i >> 1 & 1, i >> 2), share = lerp(1 - f, f, corner), p = cell + corner;
+        float3 mixed = frac(p * float3(0.1031, 0.1030, 0.0973));
+        mixed += dot(mixed, mixed.yxz + 33.33);
+        sum += share.x * share.y * share.z * (frac((mixed.xxy + mixed.yxx) * mixed.zyx) * 2 - 1);
+    }
+    return sum;
+}
+
+/// How the relief of the plastic bends the normal at a point of the model. It fades before it gets smaller than a pixel.
+float3 relief(float3 n, float3 at) {
+    static const float STEP = 0.08; // centimeters from one dot to the next
+    float pixel = max(length(ddx(at)), length(ddy(at))) / STEP;
+    float3 bend = skin > 1.5 ? wander((at + at.yzx * 0.6 - at.zxy * 0.35) * 1.5 / STEP) * 0.13 : sin(at * 2 * PI / STEP) * (1 - n * n) * 0.17;
+    return bend * saturate(1.6 - 2.6 * pixel);
+}
+
 Pixel part(float4 at : POSITION, float4 normal : NORMAL) {
     Pixel o;
     float4 p = mul(float4(at.xyz, 1), world);
     o.at = mul(p, screen);
     o.world = p.xyz;
     o.normal = mul(normal.xyz, (float3x3)world);
+    o.local = at.xyz * length(world[0].xyz) + place;
     return o;
 }
 
@@ -119,7 +144,13 @@ float4 caster(float4 at : POSITION) : SV_Position {
 }
 
 float4 paint(Pixel i, bool front : SV_IsFrontFace) : SV_Target {
-    float3 n = normalize(i.normal) * (front ? 1 : -1), v = normalize(eye - i.world);
+    float3 n = normalize(i.normal);
+    if (skin > 0) {
+        float3x3 turn = (float3x3)world / length(world[0].xyz);
+        n = normalize(n + mul(relief(mul(turn, n), i.local), turn));
+    }
+    n *= front ? 1 : -1;
+    float3 v = normalize(eye - i.world);
     float3 bend = max(abs(ddx(i.normal)), abs(ddy(i.normal))); // sharp folds get duller, or they would sparkle
     float facing = max(dot(n, v), 1e-3), rough = min(max(roughness, 0.0525) + max(bend.x, max(bend.y, bend.z)) / length(i.normal), 1);
     float3 matte = color * (1 - metal), base = lerp(0.04, color, metal);
@@ -135,6 +166,7 @@ Pixel ground(uint corner : SV_VertexID) {
     o.world = float3(corner & 1 ? 17 : -17, -0.05, corner & 2 ? 17 : -17);
     o.at = mul(float4(o.world, 1), screen);
     o.normal = float3(0, 1, 0);
+    o.local = 0;
     return o;
 }
 
