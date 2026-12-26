@@ -89,7 +89,7 @@ fn the_check_says_what_is_missing() {
         ..Default::default()
     };
     let mut check = Check::default();
-    assert_eq!(check.missing().len(), BUTTONS.len() + 5);
+    assert_eq!(check.missing().len(), BUTTONS.len() + 6);
     (0..60).for_each(|_| check.feed(&rest));
     assert_eq!(check.sticks[0].drift, Some(0.0));
     assert!((check.sticks[1].drift.unwrap() - 6.0 / 127.0).abs() < 1e-6);
@@ -117,5 +117,5 @@ fn the_check_says_what_is_missing() {
             });
         }
     }
-    assert_eq!(check.missing(), ["r2-travel"]); // it only went from nothing to everything
+    assert_eq!(check.missing(), ["r2-travel", "two-fingers"]); // it only went from nothing to everything
 }

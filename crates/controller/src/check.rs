@@ -121,10 +121,12 @@ impl Check {
         let triggers = ["l2-travel", "r2-travel"].into_iter().zip(&self.triggers);
         let triggers = triggers.filter(|(_, t)| !(t.gradual && t.least == 0 && t.most == 255));
         let pad = (self.pad != u32::MAX).then_some("touch");
+        let two = (!self.two_fingers).then_some("two-fingers");
         buttons
             .chain(sticks.map(|(name, _)| name))
             .chain(triggers.map(|(name, _)| name))
             .chain(pad)
+            .chain(two)
             .collect()
     }
 }
