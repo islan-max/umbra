@@ -10,7 +10,7 @@ Um só lugar para configurar os periféricos no Windows, sem os programas de cad
 | Teclado Pichau VirgoPro | teclas, sensibilidade, teclas avançadas, macros, luzes, backups |
 
 Um único executável de cerca de 10 MB, escrito em Rust, com o mouse e o teclado em 3D.
-A tela é desenhada direto na placa de vídeo, sem navegador: até 22 MB de RAM e 75 MB de vídeo, com a janela maximizada.
+A tela é desenhada direto na placa de vídeo, sem navegador: até 25 MB de RAM e 75 MB de vídeo, com a janela maximizada.
 
 ## Usar
 
