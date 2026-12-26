@@ -33,16 +33,16 @@ Uma tarefa só termina com o GitHub em ordem:
 - O README é curto e conta só o que existe hoje.
 
 ## Desempenho e arquitetura
-Consumo de memória é critério do projeto. O teto ainda não foi escolhido: até lá, todo pull request que mexe no desempenho traz a medição.
+Consumo de memória é critério do projeto. O teto, com todos os aparelhos, é de 30 MB de RAM e 100 MB de vídeo; todo pull request que mexe no desempenho traz a medição.
 
-1. **Sem WebView, Electron ou Tauri em código novo.** O app ainda usa o WebView2, e essa interface vai ser trocada por uma nativa. Medido em 23/12/2026, com a tela do mouse aberta: 159 MB, sendo 156 MB do WebView2 e 3 MB do Umbra. O caminho da interface nativa é decisão do dono do projeto.
+1. **Sem WebView, Electron ou Tauri.** A interface é nativa desde a 0.3.0-beta. Com o WebView2, a tela do mouse usava 159 MB (medido em 23/12/2026); hoje usa cerca de 20 MB.
 2. **O Windows e o aparelho avisam.** Antes de escrever um laço com `sleep` ou um timer que repete, procurar o aviso: conectar e desconectar (`CM_Register_Notification` ou `WM_DEVICECHANGE`) e o que o aparelho já manda sozinho, como a bateria do mouse. Os relógios que existem hoje saem quando a parte deles for refeita.
 3. **Espera que o aparelho exige pode ficar.** O tempo entre um comando e a confirmação faz parte do protocolo; o motivo fica escrito no código.
 4. **Desenho sob demanda.** A tela só é desenhada quando algo muda ou anima. Janela parada, minimizada ou coberta não desenha, e isso vale para o 3D.
 5. **A tela nunca espera o aparelho.** USB, disco e registro ficam em outra thread, que manda o resultado para a tela.
 6. **Não segurar um `Mutex` enquanto a tela precisa dele.** Escrever no aparelho pode levar segundos.
 7. **Módulo só liga quando é usado**, e ao fechar deixa o aparelho no estado normal (teste de curso e calibração desligados).
-8. **Um aparelho, um crate.** Cada um implementa `Module` (`crates/core`); o app só abre a janela e encaminha. Um programa só, sem microserviços.
+8. **Um aparelho, um crate.** Cada um implementa `Module` (`crates/core`); o app tem a janela e as telas. Um programa só, sem microserviços.
 9. **Otimizar com medida.** Trocar biblioteca ou perfil de compilação só com medição antes e depois, no mesmo PC. O perfil atual é `opt-level = "z"`, `lto = "fat"`, `codegen-units = 1`, `panic = "abort"` e `strip`.
 
 ## Medir direito

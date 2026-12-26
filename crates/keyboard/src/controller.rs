@@ -40,7 +40,7 @@ pub struct Controller {
     backups: PathBuf,
     inner: Mutex<Inner>,
     travel: Arc<Mutex<TravelDecoder>>,
-    live: Mutex<(Mode, Instant)>,
+    live: Mutex<Mode>,
 }
 
 fn bad<T>(message: &str) -> Result<T> {
@@ -80,7 +80,7 @@ impl Controller {
             backups,
             inner: Mutex::new(inner),
             travel: Arc::default(),
-            live: Mutex::new((Mode::Off, Instant::now())),
+            live: Mutex::new(Mode::Off),
         }
     }
 
@@ -142,8 +142,6 @@ impl Controller {
         Ok(json!({
             "connected": true,
             "info": info,
-            "catalog": codec::catalog().entries.iter().map(|e| json!({ "id": e.id, "label": e.label, "group": e.group })).collect::<Vec<_>>(),
-            "lightModes": codec::LIGHT_MODES.iter().map(|(id, name, about, controls)| json!({ "id": id, "name": name, "about": about, "controls": controls })).collect::<Vec<_>>(),
             "keys": actions(&data["keys"]),
             "defaultKeys": actions(&data["default_keys"]),
             "fnKeys": actions(&data["fn_keys"]),
@@ -357,12 +355,12 @@ impl Controller {
         };
         let _g = self.session()?;
         let mut live = self.live.lock().unwrap();
-        match live.0 {
+        match *live {
             Mode::Test => self.link.command(TRAVEL_TEST, &[0])?,
             Mode::Calibration => self.link.command(CALIBRATION, &[0])?,
             Mode::Off => {}
         }
-        live.0 = Mode::Off;
+        *live = Mode::Off;
         self.travel.lock().unwrap().clear();
         match wanted {
             Mode::Test => {
@@ -372,7 +370,7 @@ impl Controller {
             Mode::Calibration => self.link.command(CALIBRATION, &[1])?,
             Mode::Off => {}
         }
-        *live = (wanted, Instant::now());
+        *live = wanted;
         Ok(())
     }
 
@@ -388,30 +386,12 @@ impl Controller {
             .ok()
             .and_then(|g| g.info.as_ref().map(|i| i.step_mm))
             .unwrap_or(0.1);
-        let mut live = self.live.lock().unwrap();
-        live.1 = Instant::now();
-        let mode = match live.0 {
-            Mode::Off => "off",
-            Mode::Test => "test",
-            Mode::Calibration => "calibration",
-        };
         let travel = self.travel.lock().unwrap();
         let values: serde_json::Map<String, Value> = travel
             .values
             .iter()
             .map(|(k, v)| (k.to_string(), json!((*v as f64 * step * 100.0).round() / 100.0)))
             .collect();
-        json!({ "mode": mode, "values": values, "calibrated": travel.calibrated })
-    }
-
-    /// Leaves test/calibration mode if the page vanished.
-    pub fn stop_live_if_abandoned(&self, seconds: u64) {
-        let abandoned = {
-            let live = self.live.lock().unwrap();
-            live.0 != Mode::Off && live.1.elapsed() > Duration::from_secs(seconds)
-        };
-        if abandoned && self.set_live("off").is_err() {
-            self.live.lock().unwrap().0 = Mode::Off;
-        }
+        json!({ "values": values, "calibrated": travel.calibrated })
     }
 }
