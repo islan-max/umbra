@@ -65,6 +65,8 @@ struct PartData {
     roughness: f32,
     glow: Vec3,
     metal: f32,
+    place: Vec3,
+    skin: f32,
 }
 
 /// Where each piece is drawn: several samples for each pixel, which end up in `flat`.
@@ -369,6 +371,8 @@ impl Scene {
                 roughness: material.surface.roughness_factor,
                 glow: std::array::from_fn(|i| material.emissive_factor[i] + tint[i] * amount * 0.5),
                 metal: material.surface.metallic_factor,
+                place: part.place,
+                skin: material.extras.skin,
             };
             self.write(buffer, &data);
         }
