@@ -5,7 +5,7 @@ use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::core::{Result, s};
 
 use crate::model::Model;
-use crate::view::{Camera, Matrix, Vec3, View, look_at, mul};
+use crate::view::{Camera, Matrix, Vec3, View, look_at, mul, turned};
 
 /// Side of the shadow map, in pixels. The shader knows it too.
 const SHADOW: u32 = 1024;
@@ -38,6 +38,15 @@ pub struct Tint {
     pub amount: f32,
 }
 
+/// A part turned around a point of the model.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lean {
+    pub part: usize,
+    pub pivot: Vec3,
+    /// The axis, as long as the angle in radians.
+    pub by: Vec3,
+}
+
 /// What changes in a model besides the point of view.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Look {
@@ -46,6 +55,9 @@ pub struct Look {
     pub tints: Vec<Tint>,
     /// Parts below their place, and how much.
     pub sunk: Vec<(usize, f32)>,
+    pub leans: Vec<Lean>,
+    /// The whole model turned around its middle, as in `Lean`.
+    pub tilt: Vec3,
 }
 
 #[repr(C)]
@@ -288,7 +300,10 @@ impl Scene {
             size: size.map(|side| side as f32),
             corner: [0.0; 2],
         };
-        let turned = self.drawn.as_ref().is_none_or(|(old, _)| old.turn != view.turn);
+        let turned = self
+            .drawn
+            .as_ref()
+            .is_none_or(|(old, looked)| old.turn != view.turn || looked.tilt != look.tilt || looked.leans != look.leans);
         unsafe {
             context.ClearState();
             self.write(&self.frame, &frame);
@@ -348,6 +363,7 @@ impl Scene {
 
     /// Tells the shaders about every part.
     fn fill(&self, camera: &Camera, model: &Model, about: &Look) {
+        let whole = mul(turned(about.tilt, [0.0, model.middle, 0.0]), camera.world);
         for (index, (part, buffer)) in model.parts.iter().zip(&self.parts).enumerate() {
             let material = &part.material;
             let [r, g, b, _] = material.surface.base_color_factor;
@@ -365,8 +381,12 @@ impl Scene {
                 [0.0, 0.0, part.scale, 0.0],
                 [x, y - sunk, z, 1.0],
             ];
+            let place = match about.leans.iter().find(|lean| lean.part == index) {
+                Some(lean) => mul(place, turned(lean.by, lean.pivot)),
+                None => place,
+            };
             let data = PartData {
-                world: mul(place, camera.world),
+                world: mul(place, whole),
                 color: std::array::from_fn(|i| color[i] + (tint[i] - color[i]) * amount),
                 roughness: material.surface.roughness_factor,
                 glow: std::array::from_fn(|i| material.emissive_factor[i] + tint[i] * amount * 0.5),

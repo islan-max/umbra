@@ -89,7 +89,7 @@ pub fn read(report: &[u8]) -> Option<Input> {
 
 /// What the controller shows and how it shakes. Everything goes together: some compatible controllers
 /// turn one off when only the other is sent.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
 pub struct Output {
     pub color: [u8; 3],
     /// How long the light stays on and off, in hundredths of a second. Zero does not blink.

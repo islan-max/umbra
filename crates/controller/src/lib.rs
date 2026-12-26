@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::{JoinHandle, spawn};
 use std::time::{Duration, Instant};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use umbra_core::{Module, Notify, Reply, Result, data_dir};
 use umbra_hid::{Access, Handle, Interface, describe, get_feature, open, serial};
@@ -60,7 +60,7 @@ impl Session {
         if due {
             self.sent = Some((output, now));
         }
-        (news, due.then_some(output))
+        (news || due, due.then_some(output))
     }
 }
 
@@ -73,6 +73,22 @@ fn interface() -> Option<Interface> {
 /// The controller is on. Nothing is sent to it.
 pub fn plugged() -> bool {
     interface().is_some()
+}
+
+/// What can be shown about the controller.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct State {
+    pub connected: bool,
+    pub input: Input,
+    /// Messages in a second.
+    pub rate: u32,
+    pub light: Light,
+    /// What the controller was last told to do.
+    pub shown: Output,
+    pub react: bool,
+    pub check: Option<Check>,
+    /// What did not answer yet in the test.
+    pub missing: Vec<&'static str>,
 }
 
 pub struct Panel {
@@ -196,6 +212,8 @@ impl Panel {
             "api/open" => self.open()?,
             "api/close" => self.close(),
             "api/off" => self.turn_off()?,
+            // While the color is being chosen, it is not saved.
+            "api/try" => self.session.lock().unwrap().show.light = parse(body)?,
             "api/light" => {
                 let light: Light = parse(body)?;
                 self.session.lock().unwrap().show.light = light;
@@ -215,18 +233,18 @@ impl Panel {
         Ok(())
     }
 
-    fn state(&self) -> Value {
+    pub fn state(&self) -> State {
         let session = self.session.lock().unwrap();
-        json!({
-            "connected": session.connected,
-            "input": session.input,
-            "rate": session.rate,
-            "light": session.show.light,
-            "react": session.show.react,
-            "shaking": session.show.shake.is_some(),
-            "check": session.check,
-            "missing": session.check.as_ref().map(Check::missing),
-        })
+        State {
+            connected: session.connected,
+            input: session.input,
+            rate: session.rate,
+            light: session.show.light,
+            shown: session.sent.map(|(output, _)| output).unwrap_or_default(),
+            react: session.show.react,
+            check: session.check.clone(),
+            missing: session.check.as_ref().map(Check::missing).unwrap_or_default(),
+        }
     }
 }
 
@@ -245,8 +263,8 @@ impl Drop for Panel {
 impl Module for Panel {
     fn handle(&self, method: &str, path: &str, body: &[u8]) -> Reply {
         match method {
-            "GET" if path == "api/state" => Reply::ok(self.state()),
-            "POST" => Reply::from(self.act(path, body).map(|()| self.state())),
+            "GET" if path == "api/state" => Reply::ok(json!(self.state())),
+            "POST" => Reply::from(self.act(path, body).map(|()| json!(self.state()))),
             _ => Reply::not_found(),
         }
     }
@@ -301,14 +319,13 @@ mod tests {
         let panel = Panel::saved_in(file.clone());
         let reply = panel.handle("POST", "api/light", br#"{"color":[1,2,3],"brightness":50,"blink":true}"#);
         assert_eq!(reply.status, 200);
-        assert_eq!(
-            Panel::saved_in(file).state()["light"],
-            json!({ "color": [1, 2, 3], "brightness": 50, "blink": true })
-        );
+        assert_eq!(panel.handle("POST", "api/try", br#"{"color":[9,9,9]}"#).status, 200); // seen, not kept
+        let light = Panel::saved_in(file).state().light;
+        assert_eq!((light.color, light.brightness, light.blink), ([1, 2, 3], 50, true));
         std::fs::remove_dir_all(folder).unwrap();
         let shake = panel.handle("POST", "api/shake", br#"{"heavy":255,"light":0,"time":100}"#);
         assert_eq!((shake.status, shake.body["error"].as_str()), (400, Some("controle desconectado")));
-        assert_eq!(panel.state()["input"]["buttons"], 0);
+        assert_eq!(panel.state().input.buttons, 0);
         assert_eq!(BUTTONS.len(), 18);
     }
 }

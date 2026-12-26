@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use umbra_core::Module;
 
 use crate::Event;
+use crate::controller;
 use crate::files;
 use crate::keyboard::link;
 use crate::mouse::settings::Settings;
@@ -53,6 +54,7 @@ pub struct News {
 pub enum Device {
     Mouse,
     Keyboard,
+    Controller,
 }
 
 /// Something to do away from the screen, in the words of `Module::handle`.
@@ -160,6 +162,9 @@ pub fn start(tell: impl Fn(Event) + Clone + Send + 'static) -> impl Fn(Order) + 
     let (keyboard_box, keyboard_orders) = channel();
     let keyboard_tell = tell.clone();
     spawn(move || link::serve(keyboard_orders, keyboard_tell));
+    let (controller_box, controller_orders) = channel();
+    let controller_tell = tell.clone();
+    spawn(move || controller::link::serve(controller_orders, controller_tell));
     spawn(move || {
         let panel = Arc::new(umbra_mouse::Panel::new());
         let (bell, watcher) = (post_box.clone(), post_box.clone());
@@ -224,6 +229,9 @@ pub fn start(tell: impl Fn(Event) + Clone + Send + 'static) -> impl Fn(Order) + 
         }
         Device::Keyboard => {
             let _ = keyboard_box.send(order);
+        }
+        Device::Controller => {
+            let _ = controller_box.send(order);
         }
     }
 }

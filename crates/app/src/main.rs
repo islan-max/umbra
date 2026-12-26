@@ -1,6 +1,7 @@
 //! Umbra: one window for every device, drawn with Direct3D 11, and only when something changes.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod controller;
 mod devices;
 mod dialog;
 mod files;
@@ -45,6 +46,7 @@ pub enum Event {
     Keyboard(Box<keyboard::link::Answer>),
     /// How deep the keys are, while that is being tested.
     Depth(Box<keyboard::link::Live>),
+    Controller(controller::link::Said),
     Colors,
 }
 
@@ -322,6 +324,7 @@ impl ApplicationHandler<Event> for App {
             Event::Answer(answer) => umbra.state.answer(*answer),
             Event::Keyboard(answer) => umbra.state.keyboard.receive(*answer),
             Event::Depth(live) => umbra.state.keyboard.feel(*live),
+            Event::Controller(said) => umbra.state.hands(said),
             Event::Colors => {
                 let accent = theme::accent();
                 if accent == umbra.state.accent {

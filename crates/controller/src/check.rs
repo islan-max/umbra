@@ -6,13 +6,13 @@ use crate::protocol::{BUTTONS, Input, PAD};
 /// The edge of a stick is looked at in this many directions.
 const SIDES: usize = 32;
 /// Squares of the touchpad, across and down.
-const GRID: [usize; 2] = [8, 4];
+pub const GRID: [usize; 2] = [8, 4];
 /// So many messages without moving, about a fifth of a second, and the stick was let go.
 const STILL: u32 = 40;
 /// A stick resting further than this from the middle is being held.
 const HELD: f32 = 0.35;
 /// How close to the edge counts as reaching it.
-const EDGE: f32 = 0.9;
+pub const EDGE: f32 = 0.9;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
 pub struct Stick {

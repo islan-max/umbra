@@ -3,6 +3,7 @@ use std::time::Instant;
 
 use egui::{Align2, Color32, CornerRadius, Id, Painter, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
+use crate::controller;
 use crate::devices::{Answer, Light, News, Order, Status};
 use crate::keyboard;
 use crate::mouse::{self, edit::Listen, edit::Press};
@@ -48,12 +49,13 @@ pub const DEVICES: [Device; 3] = [
         kind: "Controle",
         name: "Controle de PS4",
         icon: "\u{E7FC}",
-        sections: &[],
+        sections: &[("Teste", "\u{E9D9}"), ("Luz e vibração", "\u{E706}")],
     },
 ];
 
 const MOUSE: usize = 0;
 const KEYBOARD: usize = 1;
+const CONTROLLER: usize = 2;
 
 pub struct State {
     /// `None` is the first screen.
@@ -63,6 +65,7 @@ pub struct State {
     pub accent: Color32,
     mouse: mouse::Page,
     pub keyboard: keyboard::Page,
+    pub controller: controller::Page,
     /// The 3D model that goes on the screen, if there is one.
     pub picture: Option<Picture>,
 }
@@ -76,6 +79,7 @@ impl State {
             accent: accent(),
             mouse: mouse::Page::default(),
             keyboard: keyboard::Page::default(),
+            controller: controller::Page::default(),
             picture: None,
         }
     }
@@ -84,16 +88,25 @@ impl State {
         (self.device, self.section) = (device, 0);
         self.mouse.edit.rest();
         self.keyboard.open();
+        self.controller.rest();
     }
 
     pub fn learn(&mut self, news: News) {
         self.keyboard.follow(news.statuses[KEYBOARD].light != Light::Off);
         self.news = news;
+        self.news.statuses[CONTROLLER].battery = self.controller.battery();
+    }
+
+    /// What the controller says.
+    pub fn hands(&mut self, said: controller::link::Said) {
+        self.controller.hear(said);
+        self.news.statuses[CONTROLLER].battery = self.controller.battery();
     }
 
     /// The window goes away.
     pub fn leave(&mut self) {
         self.keyboard.rest();
+        self.controller.rest();
     }
 
     pub fn answer(&mut self, answer: Answer) {
@@ -104,6 +117,7 @@ impl State {
     pub fn orders(&mut self) -> Vec<Order> {
         let mut orders = std::mem::take(&mut self.mouse.edit.orders);
         orders.append(&mut self.keyboard.orders);
+        orders.append(&mut self.controller.orders);
         orders
     }
 
@@ -123,7 +137,7 @@ impl State {
 
     /// A device is receiving something that should not stop in the middle.
     pub fn busy(&self) -> bool {
-        self.mouse.edit.busy || self.keyboard.busy()
+        self.mouse.edit.busy || self.keyboard.busy() || self.controller.busy()
     }
 
     /// Another program took the keyboard.
@@ -180,7 +194,11 @@ pub fn draw(ui: &mut Ui, state: &mut State, maximized: bool) -> After {
             state.picture = Some(picture);
             state.keyboard.answer(ui, sheet, inside);
         }
-        Some(device) => missing(&p, &DEVICES[device], sheet),
+        Some(_) => {
+            let plugged = state.news.statuses[CONTROLLER].light != Light::Off;
+            let picture = state.controller.draw(ui, sheet, state.section, plugged, state.accent);
+            state.picture = Some(picture);
+        }
     }
     dots(ui, window)
 }
@@ -300,7 +318,8 @@ fn menu(ui: &mut Ui, state: &mut State, side: Rect) {
     match state.device {
         Some(MOUSE) => state.mouse.edit.footer(ui, rest, &state.news),
         Some(KEYBOARD) => state.keyboard.footer(ui, rest),
-        _ => {}
+        Some(_) => state.controller.footer(ui, rest),
+        None => {}
     }
     if let Some(device) = open {
         state.open(device);
@@ -346,16 +365,6 @@ fn home(ui: &mut Ui, state: &mut State, sheet: Rect) {
             state.open(Some(i));
         }
     }
-}
-
-fn missing(p: &Painter, device: &Device, sheet: Rect) {
-    heading(p, sheet, device.kind, device.name);
-    let middle = sheet.center();
-    p.text(middle - vec2(0.0, 42.0), Align2::CENTER_CENTER, device.icon, icon(34.0), GRAY);
-    let what = "O Umbra ainda não configura o controle";
-    p.text(middle + vec2(0.0, 6.0), Align2::CENTER_CENTER, what, semibold(15.0), TEXT);
-    let how = "Ele entra depois do mouse e do teclado";
-    p.text(middle + vec2(0.0, 30.0), Align2::CENTER_CENTER, how, text(13.0), DIM);
 }
 
 #[cfg(test)]
