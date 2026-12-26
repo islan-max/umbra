@@ -238,10 +238,15 @@ impl Page {
             for (i, item) in known.advanced.iter().enumerate() {
                 let keys: Vec<_> = item_keys(item).into_iter().map(|key| self.printed(key)).collect();
                 let (kind, about) = names::advanced(item);
-                let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::hover());
-                let mut left = ui.new_child(UiBuilder::new().max_rect(area.with_max_x(area.right() - 100.0)).id_salt(i));
-                title(&mut left, &format!("{} · {kind}", names::list(&keys)), &about, 0.0);
-                let place = Rect::from_min_max(pos2(area.right() - 88.0, area.top() + 4.0), area.max - vec2(0.0, 6.0));
+                let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), 48.0), Sense::hover());
+                let room = area.width() - 104.0;
+                let name = format!("{} · {kind}", names::list(&keys));
+                for (y, words, font, color) in [(14.0, name, semibold(14.0), TEXT), (33.0, about, text(12.5), DIM)] {
+                    let galley = fitted(ui.painter(), &words, font, color, room);
+                    let at = pos2(area.left(), area.top() + y - galley.size().y / 2.0);
+                    ui.painter().galley(at, galley, color);
+                }
+                let place = Rect::from_min_size(pos2(area.right() - 88.0, area.top() + 8.0), vec2(88.0, 30.0));
                 let kind = if self.idle() { Kind::Danger } else { Kind::Disabled };
                 if button_in(ui, place, "Remover", kind) {
                     let mut items = known.advanced.clone();
@@ -293,11 +298,12 @@ impl Page {
         let save = button_in(&mut head, right.with_min_x(right.left() + 104.0), "Salvar no teclado", kind);
 
         let rest = strip.with_min_y(strip.top() + 44.0);
-        let [first, second, third] = columns(rest, [THIRD; 3]);
+        let deep = draft.kind > TGL;
+        let [first, second, third] = columns(rest, if deep { [0.29, 0.35, 0.36] } else { [THIRD; 3] });
         let info = &known.info;
         block(ui, first, "about", |ui| {
             note(ui, about);
-            if draft.kind > TGL {
+            if deep {
                 let step = info.step_mm;
                 measure(ui, "Primeiro ponto", &mut draft.shallow, [5, info.travel_max - 1], step);
                 measure(ui, "Fundo", &mut draft.deep, [6, info.travel_max], step);
@@ -348,28 +354,32 @@ impl Page {
                 for (i, step) in draft.steps.iter_mut().enumerate() {
                     let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::hover());
                     let line = line.with_max_y(line.bottom() - 6.0);
+                    let narrow = line.width() < 560.0;
+                    let (left, right) = if narrow { (100.0, 44.0) } else { (128.0, 88.0) };
                     let name = step.id.as_deref().map_or("Escolher tecla", names::label);
-                    if button_in(ui, line.with_max_x(line.left() + 128.0), name, Kind::Plain) {
+                    if button_in(ui, line.with_max_x(line.left() + left), name, Kind::Plain) {
                         draft.picking = Some(Field::Step(i));
                     }
-                    let place = line.with_min_x(line.left() + 136.0).with_max_x(line.right() - 96.0);
+                    let place = line.with_min_x(line.left() + left + 8.0).with_max_x(line.right() - right - 8.0);
                     let mut moments = ui.new_child(UiBuilder::new().max_rect(place).id_salt(i));
                     if let Some(moment) = segments(&mut moments, &MOMENTS, |moment| step.moments[moment]) {
                         step.moments[moment] ^= true;
                     }
                     let many = step.moments.iter().filter(|on| **on).count() > 1;
                     step.hold &= many;
-                    let place = line.with_min_x(line.right() - 88.0);
+                    let place = line.with_min_x(line.right() - right);
                     let color = if many { DIM } else { GRAY };
                     let at = place.left_center() + vec2(4.0, 0.0);
-                    ui.painter().text(at, egui::Align2::LEFT_CENTER, "Manter", text(12.5), color);
+                    if !narrow {
+                        ui.painter().text(at, egui::Align2::LEFT_CENTER, "Manter", text(12.5), color);
+                    }
                     if switch_in(ui, place, step.hold, many) {
                         step.hold ^= true;
                     }
                 }
                 note(
                     ui,
-                    "Marque em que momento cada tecla dispara. Manter segura ela do primeiro ao último momento marcado.",
+                    "Marque quando cada tecla dispara. A chave no fim da linha mantém ela apertada do primeiro ao último momento.",
                 );
             }),
         }

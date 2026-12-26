@@ -11,7 +11,7 @@ use crate::widgets::*;
 pub const GROUPS: [(&str, &[&str]); 7] = [
     ("Letras", &["Letras", "Números", "Símbolos"]),
     ("Edição", &["Edição", "Navegação"]),
-    ("Especiais", &["Modificadores", "Especial"]),
+    ("Modificadores", &["Modificadores", "Especial"]),
     ("Teclas F", &["Funções F"]),
     ("Numérico", &["Teclado numérico"]),
     ("Mídia e PC", &["Multimídia", "Atalhos do Windows", "Energia"]),
@@ -22,12 +22,12 @@ const MACRO: usize = 8;
 const TABS: [&str; 9] = [
     "Letras",
     "Edição",
-    "Especiais",
+    "Modificadores",
     "Teclas F",
     "Numérico",
     "Mídia e PC",
     "Mouse",
-    "Atalho",
+    "Combinação",
     "Macro",
 ];
 pub const MODIFIERS: [(&str, &str); 4] = [
@@ -93,10 +93,10 @@ impl Page {
         let current = index.and_then(|index| now.get(index));
         let (name, about) = match (index, current) {
             (Some(index), Some(action)) => {
-                let held = if with_fn { "Fn + " } else { "" };
+                let held = if with_fn { "Fn + " } else { "Tecla " };
                 (
                     format!("{held}{}", self.printed(index)),
-                    format!("Hoje faz: {}", names::action(action)),
+                    format!("Hoje ela faz: {}", names::action(action)),
                 )
             }
             _ => {
@@ -183,7 +183,7 @@ impl Page {
         ui.add_space(12.0);
         note(
             ui,
-            "Um toque manda o atalho inteiro. Marque o que fica segurado e depois clique na tecla.",
+            "Um toque manda a combinação inteira. Marque o que fica segurado e depois clique na tecla.",
         );
         ui.add_space(4.0);
         let held = self.keys.mods;

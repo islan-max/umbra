@@ -97,9 +97,19 @@ impl Page {
                 "O número em cada tecla é quanto ela precisa afundar para funcionar, em milímetros.",
             );
             note(&mut ui, "O raio marca as que estão com o disparo rápido.");
-            ui.add_space(8.0);
-            ui.set_max_width(columns(strip, [THIRD; 3])[0].width());
-            return self.travel_tests(&mut ui);
+            let place = columns(strip.with_min_y(strip.top() + 100.0), [THIRD; 3])[0];
+            return block(&mut ui, place, "tests", |ui| {
+                self.travel_tests(ui);
+                if buttons(ui, [("Voltar todas ao de fábrica", Kind::Danger)]).is_some() {
+                    self.ask(
+                        "Voltar a sensibilidade de todas as teclas ao que veio de fábrica?",
+                        "Voltar",
+                        "api/reset",
+                        json!({ "section": "travel" }),
+                        "Sensibilidade de fábrica.",
+                    );
+                }
+            });
         }
         let (info, step) = (&known.info, known.info.step_mm);
         let press = [info.press_min, info.press_max];
@@ -136,7 +146,7 @@ impl Page {
         });
         block(ui, third, "third", |ui| {
             measure(ui, "Ignorar no fundo", &mut self.travel.deadzone, [0, info.deadzone_max], step);
-            ui.add_space(6.0);
+            ui.add_space(12.0);
             self.travel_tests(ui);
             let same = self.selected.iter().all(|key| known.travel.get(*key) == Some(&self.travel));
             let kind = if same { Kind::Disabled } else { Kind::Strong };
@@ -152,19 +162,10 @@ impl Page {
     }
 
     fn travel_tests(&mut self, ui: &mut Ui) {
-        match buttons(ui, [("Testar", Kind::Plain), ("Calibrar", Kind::Plain)]) {
+        match buttons(ui, [("Testar ao vivo", Kind::Plain), ("Calibrar", Kind::Plain)]) {
             Some(0) => self.watch(Watch::Test),
             Some(_) => self.watch(Watch::Calibration),
             None => {}
-        }
-        if buttons(ui, [("Voltar todas ao de fábrica", Kind::Danger)]).is_some() {
-            self.ask(
-                "Voltar a sensibilidade de todas as teclas ao que veio de fábrica?",
-                "Voltar",
-                "api/reset",
-                json!({ "section": "travel" }),
-                "Sensibilidade de fábrica.",
-            );
         }
     }
 

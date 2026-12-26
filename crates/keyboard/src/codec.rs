@@ -583,12 +583,7 @@ pub const LIGHT_MODES: [(u8, &str, &str, &[&str]); 19] = [
     (13, "Ponto", "Só a tecla apertada acende.", &["speed", "color"]),
     (14, "Difusão", "A luz se espalha do centro para fora.", &["direction"]),
     (15, "Varredura", "Uma linha de luz varre o teclado.", &["color"]),
-    (
-        16,
-        "Degradê",
-        "Degradê parado. A cor personalizada NÃO vale aqui: escolha um dos 4 degradês.",
-        &["gradient"],
-    ),
+    (16, "Degradê", "Duas cores paradas, de um dos 4 degradês.", &["gradient"]),
     (17, "Por tecla", "Você pinta cada tecla com a cor que quiser.", &["perkey"]),
     (18, "Desligada", "Apaga as luzes.", &[]),
 ];

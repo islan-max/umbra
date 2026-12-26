@@ -30,6 +30,15 @@ pub fn fitted(p: &Painter, text: &str, font: FontId, color: Color32, width: f32)
     })
 }
 
+/// Text in the middle, a bit smaller when that is enough for it to fit.
+fn centered(p: &Painter, area: Rect, text: &str, mut font: FontId, color: Color32) {
+    if p.layout_no_wrap(text.into(), font.clone(), color).size().x > area.width() {
+        font.size -= 1.5;
+    }
+    let galley = fitted(p, text, font, color, area.width());
+    p.galley(area.center() - galley.size() / 2.0, galley, color);
+}
+
 fn spot(ui: &mut Ui, height: f32, sense: Sense) -> (Rect, Response) {
     ui.allocate_exact_size(vec2(ui.available_width(), height), sense)
 }
@@ -168,11 +177,15 @@ pub fn switch(ui: &mut Ui, name: &str, about: &str, on: &mut bool) {
     underline(ui, area);
     let p = ui.painter();
     let middle = area.center().y;
+    let write = |y: f32, words: &str, size: f32, color| {
+        let galley = fitted(p, words, text(size), color, area.width() - 46.0);
+        p.galley(pos2(area.left(), y - galley.size().y / 2.0), galley, color);
+    };
     if about.is_empty() {
-        p.text(pos2(area.left(), middle), Align2::LEFT_CENTER, name, text(14.0), TEXT);
+        write(middle, name, 14.0, TEXT);
     } else {
-        p.text(pos2(area.left(), middle - 9.0), Align2::LEFT_CENTER, name, text(14.0), TEXT);
-        p.text(pos2(area.left(), middle + 10.0), Align2::LEFT_CENTER, about, text(12.0), DIM);
+        write(middle - 9.0, name, 14.0, TEXT);
+        write(middle + 10.0, about, 12.0, DIM);
     }
     let place = Rect::from_center_size(pos2(area.right() - 18.0, middle), vec2(36.0, 20.0));
     if response.clicked() {
@@ -198,7 +211,7 @@ pub fn segments(ui: &mut Ui, names: &[&str], on: impl Fn(usize) -> bool) -> Opti
         let color = DIM.lerp_to_gamma(TEXT, chosen.max(hover(ui, &response) * 0.6));
         ui.painter().rect_filled(one, 7, BORDER.gamma_multiply(chosen));
         let font = if on(i) { semibold(12.5) } else { text(12.5) };
-        ui.painter().text(one.center(), Align2::CENTER_CENTER, name, font, color);
+        centered(ui.painter(), one.shrink(2.0), name, font, color);
         if response.clicked() {
             clicked = Some(i);
         }
@@ -252,7 +265,7 @@ pub fn button_in(ui: &mut Ui, area: Rect, name: &str, kind: Kind) -> bool {
     };
     let font = if kind == Kind::Strong { semibold(14.0) } else { text(13.5) };
     ui.painter().rect(area, 7, fill, Stroke::new(1.0, border), StrokeKind::Inside);
-    ui.painter().text(area.center(), Align2::CENTER_CENTER, name, font, color);
+    centered(ui.painter(), area.shrink(4.0), name, font, color);
     if enabled {
         pointing(ui, &response);
     }

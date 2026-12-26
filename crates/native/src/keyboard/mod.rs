@@ -73,6 +73,10 @@ struct Cap {
     key: usize,
     legend: Option<usize>,
     print: Option<usize>,
+    /// The piece of the plate under it, that shows its light.
+    plate: Option<usize>,
+    /// The letters go down to where the program writes.
+    long: bool,
     /// The middle of its top, and half of its width.
     top: [f32; 3],
     half: f32,
@@ -90,12 +94,16 @@ impl Body {
             let part = |name: &str| model.part(&format!("{name}_{index}"));
             let key = part("key")?;
             let [low, high] = model.corners(key);
+            let top = [(low[0] + high[0]) / 2.0, high[1], (low[2] + high[2]) / 2.0];
+            let legend = part("legend");
             Some(Cap {
                 index,
                 key,
-                legend: part("legend"),
+                legend,
                 print: part("print"),
-                top: [(low[0] + high[0]) / 2.0, high[1], (low[2] + high[2]) / 2.0],
+                plate: part("plate"),
+                long: legend.is_some_and(|legend| model.corners(legend)[1][2] > top[2]),
+                top,
                 half: (high[0] - low[0]) / 2.0,
             })
         });
@@ -247,6 +255,12 @@ impl Page {
         self.selected.clear();
     }
 
+    /// The page is about to be seen.
+    pub fn open(&mut self) {
+        self.rest();
+        self.asked = false;
+    }
+
     fn watch(&mut self, watch: Watch) {
         if self.watch == watch {
             return;
@@ -342,7 +356,9 @@ impl Page {
     pub fn draw(&mut self, ui: &mut Ui, sheet: Rect, section: usize, plugged: bool, accent: Color32) -> Picture {
         if plugged && !self.asked {
             self.asked = true;
-            self.order(STATE, Value::Null, Job::Read);
+            // What is known may be old: the keyboard changes its own keys with Fn + X and Fn + Z.
+            let path = if self.known.is_some() { "api/reload" } else { STATE };
+            self.order(path, Value::Null, Job::Read);
         }
         if let (Some(known), true) = (&self.known, self.idle()) {
             self.lights.follow(known);
@@ -450,12 +466,13 @@ impl Page {
         let plain = |text: String, color| Tag { text, color, bolt: false };
         let now = known.keys.get(index)?;
         match self.section {
+            TRAVEL if self.watch == Watch::Calibration => None,
             KEYS if self.keys.with_fn => {
                 let now = known.fn_keys.get(index).filter(|action| **action != Action::Empty)?;
                 let same = known.fn_default.get(index) == Some(now);
-                Some(plain(names::on_key(now), if same { TEXT } else { accent }))
+                Some(plain(names::tag(now), if same { TEXT } else { accent }))
             }
-            KEYS if known.default_keys.get(index) != Some(now) => Some(plain(names::on_key(now), accent)),
+            KEYS if known.default_keys.get(index) != Some(now) => Some(plain(names::tag(now), accent)),
             TRAVEL => {
                 let travel = known.travel.get(index)?;
                 Some(Tag {
@@ -464,8 +481,8 @@ impl Page {
                     bolt: travel.rapid,
                 })
             }
-            ADVANCED if matches!(now, Action::Advanced { .. }) => Some(plain(names::on_key(now), accent)),
-            MACROS if matches!(now, Action::Macro { .. }) => Some(plain(names::on_key(now), accent)),
+            ADVANCED if matches!(now, Action::Advanced { .. }) => Some(plain(names::tag(now), accent)),
+            MACROS if matches!(now, Action::Macro { .. }) => Some(plain(names::tag(now), accent)),
             _ => None,
         }
     }
@@ -504,35 +521,38 @@ impl Page {
             let press = known
                 .and_then(|known| known.travel.get(cap.index))
                 .map_or(f64::MAX, |travel| travel.press);
-            if self.live.calibrated.contains(&cap.index) {
-                tint(Some(cap.key), GREEN, 0.5);
-            } else if self.watch == Watch::Test && depth >= press {
-                tint(Some(cap.key), accent, 0.55);
-            } else {
-                tint(Some(cap.key), accent, lit);
+            let calibrated = self.live.calibrated.contains(&cap.index);
+            let fired = self.watch == Watch::Test && depth >= press;
+            match (calibrated, fired) {
+                (true, _) => tint(Some(cap.key), GREEN, 0.5),
+                (_, true) => tint(Some(cap.key), accent, 0.55),
+                _ => tint(Some(cap.key), accent, lit),
             }
+            let light = on || calibrated || fired;
             if let Some(color) = known
                 .filter(|_| self.section == LIGHTS)
                 .and_then(|known| self.lights.glow(known, cap))
             {
                 tint(cap.legend, color, 1.0);
                 tint(cap.print, color, 0.7);
+                tint(cap.plate, color, 0.9);
             }
 
             let tag = known.and_then(|known| self.tag(known, cap.index, accent));
+            let named = light || cap.long && tag.is_some();
             let sunk = depth as f32 / 10.0 * SCALE;
             let covered = |covered: bool| sunk + if covered && written > 0.5 { COVERED } else { 0.0 };
             for (part, depth) in [
                 (Some(cap.key), sunk),
-                (cap.legend, covered(on)),
-                (cap.print, covered(on || tag.is_some())),
+                (cap.legend, covered(named)),
+                (cap.print, covered(light || tag.is_some())),
             ] {
                 if let (Some(part), true) = (part, depth > 0.0) {
                     look.sunk.push((part, depth));
                 }
             }
 
-            if written == 0.0 || !(on || tag.is_some()) {
+            if written == 0.0 || !(light || tag.is_some()) {
                 continue;
             }
             let place = |x: f32| {
@@ -542,23 +562,20 @@ impl Page {
             let middle = place(0.0);
             let unit = place(HALF).x - place(-HALF).x;
             let size = (unit * 0.27).clamp(9.0, 16.0);
-            let room = unit * cap.half / HALF * 0.86;
-            if on {
-                write(&p, middle - vec2(0.0, unit * 0.2), &self.printed(cap.index), size, ON_ACCENT, room);
+            let room = unit * cap.half / HALF;
+            if named {
+                let color = if light { ON_ACCENT } else { TEXT };
+                write(&p, middle - vec2(0.0, unit * 0.2), &self.printed(cap.index), size, color, room);
             }
             if let Some(tag) = tag {
-                let color = if on { ON_ACCENT } else { tag.color };
-                let at = middle + vec2(0.0, unit * 0.2);
+                let color = if light { ON_ACCENT } else { tag.color };
+                // The bolt and the number are in the middle together.
+                let at = middle + vec2(if tag.bolt { -size * 0.32 } else { 0.0 }, unit * 0.2);
                 let wide = write(&p, at, &tag.text, size, color, room);
                 if tag.bolt {
-                    let at = at + vec2(wide / 2.0 + size * 0.45, 0.0);
-                    p.text(
-                        at,
-                        Align2::CENTER_CENTER,
-                        "\u{E945}",
-                        icon(size * 0.62),
-                        if on { color } else { accent },
-                    );
+                    let at = at + vec2(wide / 2.0 + size * 0.42, 0.0);
+                    let color = if light { color } else { accent };
+                    p.text(at, Align2::CENTER_CENTER, "\u{E945}", icon(half_steps(size * 0.62)), color);
                 }
             }
         }
@@ -588,9 +605,18 @@ impl Page {
     }
 }
 
-/// Text in the middle of a key. Gives its width.
+/// Each size of the letters takes memory, so there are only a few.
+fn half_steps(size: f32) -> f32 {
+    (size * 2.0).round() / 2.0
+}
+
+/// Text in the middle of a key, smaller if it has to be. Gives its width.
 fn write(p: &Painter, at: Pos2, text: &str, size: f32, color: Color32, room: f32) -> f32 {
-    let galley = fitted(p, text, semibold(size), color, room);
+    let size = half_steps(size);
+    let wide = p.layout_no_wrap(text.into(), semibold(size), color).size().x;
+    // The top is narrower than the key.
+    let size = half_steps(size * (room * 0.68 / wide).clamp(0.75, 1.0));
+    let galley = fitted(p, text, semibold(size), color, room * 0.88);
     let size = galley.size();
     p.galley(at - size / 2.0, galley, color);
     size.x
@@ -611,7 +637,7 @@ fn title(ui: &mut Ui, name: &str, about: &str, right: f32) -> Rect {
 
 /// Columns whose widths add up to 1.
 fn columns<const N: usize>(strip: Rect, parts: [f32; N]) -> [Rect; N] {
-    let gap = 34.0;
+    let gap = (strip.width() * 0.037).min(34.0);
     let room = strip.width() - gap * (N - 1) as f32;
     let mut left = strip.left();
     parts.map(|part| {

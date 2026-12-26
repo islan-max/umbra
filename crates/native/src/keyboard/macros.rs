@@ -165,7 +165,7 @@ impl Page {
             let same = saved.is_some_and(|one| one.events == draft.events);
             let ready = idle && !recording && !draft.events.is_empty() && !same;
             let kind = if ready { Kind::Strong } else { Kind::Disabled };
-            match buttons(ui, [("Fechar", Kind::Plain), ("Salvar no teclado", kind)]) {
+            match buttons(ui, [("Fechar", Kind::Plain), ("Salvar", kind)]) {
                 Some(0) => close = true,
                 Some(_) => save = true,
                 None => {}

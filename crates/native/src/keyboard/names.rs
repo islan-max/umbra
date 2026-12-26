@@ -55,6 +55,14 @@ pub fn on_key(action: &Action) -> String {
     }
 }
 
+/// The same, but a combination that would never fit is only called one.
+pub fn tag(action: &Action) -> String {
+    match action {
+        Action::Combo { mods, .. } if mods.len() > 1 => "Atalho".into(),
+        _ => on_key(action),
+    }
+}
+
 pub fn action(action: &Action) -> String {
     match action {
         Action::Key { id } => label(id).into(),
@@ -104,7 +112,7 @@ pub fn advanced(item: &Item) -> (&'static str, String) {
             .into(),
         ),
         Item::Rs { .. } => (kind("rs"), "vale a mais funda".into()),
-        Item::Mt { ms, hold, tap, .. } => (kind("mt"), format!("toque: {}, {ms} ms: {}", id(tap), id(hold))),
+        Item::Mt { ms, hold, tap, .. } => (kind("mt"), format!("tocar: {}; segurar {ms} ms: {}", id(tap), id(hold))),
         Item::Tgl { id: key, .. } => (kind("tgl"), format!("liga e desliga {}", id(key))),
         Item::Dks { slots, .. } => {
             let names: Vec<_> = slots.iter().filter_map(|slot| slot.id.as_deref()).map(label).collect();

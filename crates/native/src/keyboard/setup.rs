@@ -25,13 +25,8 @@ impl Page {
         let [first, second, third] = columns(strip, [THIRD; 3]);
         block(ui, first, "options", |ui| {
             let (mut all, mut locked) = (self.lights.now.nkro, self.lights.now.winlock);
-            switch(
-                ui,
-                "Várias teclas ao mesmo tempo",
-                "O PC recebe todas as que estão apertadas",
-                &mut all,
-            );
-            switch(ui, "Bloquear a tecla Windows", "Para não sair do jogo sem querer", &mut locked);
+            switch(ui, "Várias teclas juntas", "O PC recebe todas as apertadas", &mut all);
+            switch(ui, "Travar a tecla Windows", "Para não sair do jogo", &mut locked);
             if all != self.lights.now.nkro {
                 self.lights.now.nkro = all;
                 self.set("nkro", all);

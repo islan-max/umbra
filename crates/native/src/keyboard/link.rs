@@ -139,9 +139,92 @@ pub fn serve(orders: Receiver<Order>, tell: impl Fn(Event) + Clone + Send + 'sta
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use serde_json::json;
+    use std::sync::Mutex;
+    use umbra_core::unhex;
+    use umbra_keyboard::codec::{TravelDecoder, default_travel, encode_advanced, encode_macros};
+    use umbra_keyboard::controller::Controller;
+    use umbra_keyboard::{Data, Result as Told};
+
+    struct Fake;
+
+    impl device::Link for Fake {
+        fn connected(&self) -> bool {
+            true
+        }
+        fn open(&self, _: Arc<Mutex<TravelDecoder>>) -> Told<()> {
+            Ok(())
+        }
+        fn info(&self) -> Option<Info> {
+            None
+        }
+        fn read(&self, _: u8, size: usize) -> Told<Vec<u8>> {
+            Ok(vec![0; size])
+        }
+        fn write(&self, _: u8, _: &[u8]) -> Told<()> {
+            Ok(())
+        }
+        fn command(&self, _: u8, _: &[u8]) -> Told<()> {
+            Ok(())
+        }
+    }
+
+    /// A keyboard as it comes, in the words of the module, with these advanced keys and macros.
+    pub fn sample(advanced: &[Item], macros: &[Macro]) -> Answer {
+        let golden = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/golden/keyboard.json"));
+        let golden: Value = serde_json::from_str(golden).unwrap();
+        let info = Info {
+            key_slots: 75,
+            macro_bytes: 1024,
+            advanced_bytes: 1024,
+            light_max: 4,
+            speed_max: 4,
+            step_mm: 0.1,
+            travel_max: 35,
+            press_min: 5,
+            press_max: 33,
+            rapid_min: 1,
+            rapid_max: 31,
+            deadzone_max: 10,
+            default_press: 20,
+            default_release: 20,
+            default_rapid_press: 1,
+            default_rapid_release: 1,
+            ..Default::default()
+        };
+        let factory = unhex(golden["default_keys"].as_str().unwrap()).unwrap();
+        let (storage, keys) = encode_advanced(advanced, &factory, &factory, &info).unwrap();
+        let data = Data::from([
+            ("settings", vec![0; 64]),
+            ("default_keys", factory),
+            ("keys", keys),
+            ("fn_default", vec![0; 225]),
+            ("fn_keys", vec![0; 225]),
+            ("colors", vec![0; 225]),
+            ("travel", default_travel(&info, 750)),
+            ("advanced", storage),
+            ("macros", encode_macros(macros, 1024).unwrap()),
+        ]);
+        let controller = Controller::with_data(Arc::new(Fake), std::path::PathBuf::new(), info, data);
+        let result = read(controller.state().unwrap());
+        Answer { result }
+    }
+
+    #[test]
+    fn the_screen_understands_what_the_module_says() {
+        let item = Item::Tgl {
+            key: 31,
+            ms: 200,
+            id: Some("KeyA".into()),
+        };
+        let known = sample(std::slice::from_ref(&item), &[]).result.unwrap().unwrap();
+        assert_eq!((known.keys.len(), known.travel.len(), known.colors.len()), (75, 75, 75));
+        assert_eq!(known.advanced, [item]);
+        assert_eq!(known.travel[17].press, 2.0);
+        assert!(known.keys[17] == known.default_keys[17] && !known.fn_supported);
+    }
 
     #[test]
     fn depths_and_missing_keyboards_are_understood() {
