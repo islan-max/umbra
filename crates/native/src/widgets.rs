@@ -1,9 +1,11 @@
 //! The pieces the options are made of, one under the other in a column.
 use std::sync::Arc;
 
+use egui::ecolor::{hsv_from_rgb, rgb_from_hsv};
 use egui::text::{LayoutJob, TextWrapping};
 use egui::{
-    Align2, Color32, CursorIcon, DragValue, FontId, Galley, Painter, Rect, Response, Sense, Stroke, StrokeKind, TextEdit, Ui, pos2, vec2,
+    Align2, Color32, CursorIcon, DragValue, FontId, Frame, Galley, Margin, Mesh, Painter, Rect, Response, ScrollArea, Sense, Shape, Stroke,
+    StrokeKind, TextEdit, Ui, UiBuilder, pos2, vec2,
 };
 
 use crate::theme::*;
@@ -48,6 +50,53 @@ fn glow(ui: &Ui, area: Rect, response: &Response) {
 
 fn underline(ui: &Ui, area: Rect) {
     ui.painter().hline(area.x_range(), area.bottom() - 0.5, Stroke::new(1.0, LINE));
+}
+
+/// A place of its own for some options, that scrolls when they do not fit. What lights up under the
+/// pointer goes 8 points to each side of it.
+pub fn block(ui: &mut Ui, area: Rect, id: impl egui::AsIdSalt, add: impl FnOnce(&mut Ui)) {
+    let area = area.expand2(vec2(8.0, 0.0));
+    let mut ui = ui.new_child(UiBuilder::new().max_rect(area).id_salt(&id));
+    ScrollArea::vertical().id_salt(id).auto_shrink(false).show(&mut ui, |ui| {
+        Frame::new().inner_margin(Margin::symmetric(8, 0)).show(ui, add);
+    });
+}
+
+/// Small choices, as many in each line as there is room for.
+pub fn chips<'a>(ui: &mut Ui, names: impl Iterator<Item = &'a str>, on: impl Fn(usize) -> bool) -> Option<usize> {
+    let (high, gap) = (30.0, 6.0);
+    let (start, width) = (ui.cursor().min, ui.available_width());
+    let (mut x, mut y) = (0.0, 0.0);
+    let mut clicked = None;
+    for (i, name) in names.enumerate() {
+        let on = on(i);
+        let color = if on { ON_ACCENT } else { TEXT };
+        let font = if on { semibold(13.0) } else { text(13.0) };
+        let galley = fitted(ui.painter(), name, font, color, width - 20.0);
+        let wide = (galley.size().x + 20.0).max(34.0);
+        if x > 0.0 && x + wide > width {
+            (x, y) = (0.0, y + high + gap);
+        }
+        let area = Rect::from_min_size(start + vec2(x, y), vec2(wide, high));
+        x += wide + gap;
+        let id = ui.next_auto_id();
+        ui.skip_ahead_auto_ids(1);
+        let response = ui.interact(area, id, Sense::click());
+        pointing(ui, &response);
+        let fill = if on {
+            tint(ui)
+        } else {
+            CARD.lerp_to_gamma(CARD_HOVER, hover(ui, &response))
+        };
+        let border = if on { Color32::TRANSPARENT } else { BORDER };
+        ui.painter().rect(area, 7, fill, Stroke::new(1.0, border), StrokeKind::Inside);
+        ui.painter().galley(area.center() - galley.size() / 2.0, galley, color);
+        if response.clicked() {
+            clicked = Some(i);
+        }
+    }
+    ui.allocate_space(vec2(width, y + high));
+    clicked
 }
 
 /// The name of a group of options.
@@ -260,4 +309,87 @@ pub fn meter(ui: &mut Ui, part: f32) {
     ui.painter().rect_filled(bar, 2, BORDER);
     let filled = Rect::from_min_size(bar.min, vec2(bar.width() * part.min(1.0), 4.0));
     ui.painter().rect_filled(filled, 2, color);
+}
+
+pub fn part(area: Rect, from: f32, width: f32) -> Rect {
+    Rect::from_min_size(pos2(area.left() + from, area.top()), vec2(width, area.height()))
+}
+
+pub fn color(text: &str) -> Color32 {
+    Color32::from_hex(text).unwrap_or(GRAY)
+}
+
+/// A square with the shades of a color, and a bar with all of them. Says when the person lets go.
+pub fn palette(ui: &mut Ui, chosen: &mut String) -> bool {
+    let bytes = color(chosen).to_array();
+    let known = hsv_from_rgb([0, 1, 2].map(|i| bytes[i] as f32 / 255.0));
+    // Black and gray have no hue of their own, so the last one stays.
+    let id = ui.id().with("hue");
+    let kept: f32 = ui.data(|data| data.get_temp(id)).unwrap_or(known.0);
+    let (mut hue, mut shade, mut light) = (if known.1 * known.2 > 0.0 { known.0 } else { kept }, known.1, known.2);
+    if (hue - kept).abs() < 0.02 || (hue - kept).abs() > 0.98 {
+        hue = kept; // eight bits do not hold the exact place of the bar
+    }
+    let paint = |h: f32, s: f32, v: f32| {
+        let [r, g, b] = rgb_from_hsv((h, s, v)).map(|part| (part * 255.0).round() as u8);
+        Color32::from_rgb(r, g, b)
+    };
+    let held = |response: &egui::Response| response.interact_pointer_pos().filter(|_| response.is_pointer_button_down_on());
+    let across = |x: f32, area: Rect| ((x - area.left()) / area.width()).clamp(0.0, 1.0);
+    let mut changed = false;
+
+    let (space, _) = ui.allocate_exact_size(vec2(ui.available_width(), 132.0), Sense::hover());
+    let square = Rect::from_min_size(space.min + vec2(0.0, 4.0), vec2(space.width(), 96.0));
+    let bar = Rect::from_min_size(pos2(space.left(), square.bottom() + 10.0), vec2(space.width(), 12.0));
+    let places = [(square, "square"), (bar.expand(4.0), "bar")];
+    let [on_square, on_bar] = places.map(|(area, name)| ui.interact(area, id.with(name), Sense::click_and_drag()));
+    if let Some(at) = held(&on_square) {
+        shade = across(at.x, square);
+        light = 1.0 - ((at.y - square.top()) / square.height()).clamp(0.0, 1.0);
+        changed = true;
+    }
+    if let Some(at) = held(&on_bar) {
+        hue = across(at.x, bar);
+        changed = true;
+    }
+    if changed {
+        let [r, g, b, _] = paint(hue, shade, light).to_array();
+        *chosen = format!("#{r:02x}{g:02x}{b:02x}");
+    }
+    ui.data_mut(|data| data.insert_temp(id, hue));
+
+    let p = ui.painter();
+    let none = Color32::TRANSPARENT;
+    gradient(
+        p,
+        square,
+        [Color32::WHITE, paint(hue, 1.0, 1.0), Color32::WHITE, paint(hue, 1.0, 1.0)],
+    );
+    gradient(p, square, [none, none, Color32::BLACK, Color32::BLACK]);
+    for i in 0..6 {
+        let piece = part(bar, bar.width() / 6.0 * i as f32, bar.width() / 6.0);
+        let (from, to) = (paint(i as f32 / 6.0, 1.0, 1.0), paint((i + 1) as f32 / 6.0, 1.0, 1.0));
+        gradient(p, piece, [from, to, from, to]);
+    }
+    for (area, radius) in [(square, 7), (bar, 6)] {
+        // Rounds the corners by covering them with the color of the sheet.
+        p.rect_stroke(area.expand(3.0), radius + 3, Stroke::new(3.0, SHEET), StrokeKind::Inside);
+    }
+    let ring = Stroke::new(2.0, Color32::WHITE);
+    let at = square.lerp_inside(vec2(shade, 1.0 - light));
+    p.circle(at, 6.0, paint(hue, shade, light), ring);
+    p.circle(bar.lerp_inside(vec2(hue, 0.5)), 7.0, paint(hue, 1.0, 1.0), ring);
+    [on_square, on_bar].iter().any(|one| one.clicked() || one.drag_stopped())
+}
+
+/// The colors of the four corners: top left and right, bottom left and right.
+pub fn gradient(p: &Painter, area: Rect, colors: [Color32; 4]) {
+    let mut mesh = Mesh::default();
+    let corners = [area.left_top(), area.right_top(), area.left_bottom(), area.right_bottom()];
+    for (at, color) in corners.into_iter().zip(colors) {
+        mesh.colored_vertex(at, color);
+    }
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(1, 2, 3);
+    p.add(Shape::mesh(mesh));
 }

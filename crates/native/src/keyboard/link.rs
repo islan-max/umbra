@@ -1,0 +1,153 @@
+//! What the keyboard says, from a thread of its own.
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, sync_channel};
+use std::thread::{sleep, spawn};
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use umbra_core::Module;
+use umbra_keyboard::codec::{Action, Info, Item, Macro};
+use umbra_keyboard::{Panel, device};
+
+use crate::Event;
+use crate::devices::Order;
+
+pub const STATE: &str = "api/state";
+pub const LIVE: &str = "api/live";
+
+/// Everything the keyboard keeps. The lists have one entry for each key, by its position.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Known {
+    pub info: Info,
+    pub keys: Vec<Action>,
+    pub default_keys: Vec<Action>,
+    pub fn_keys: Vec<Action>,
+    pub fn_default: Vec<Action>,
+    pub fn_supported: bool,
+    pub travel: Vec<Travel>,
+    pub settings: Settings,
+    pub colors: Vec<String>,
+    pub advanced: Vec<Item>,
+    pub macros: Vec<Macro>,
+    pub backups: Vec<String>,
+}
+
+/// How a key answers to the finger, in millimeters.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize)]
+pub struct Travel {
+    pub press: f64,
+    pub release: f64,
+    pub rapid: bool,
+    pub rapid_press: f64,
+    pub rapid_release: f64,
+    pub deadzone: f64,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct Settings {
+    pub mode: u8,
+    pub brightness: i64,
+    pub speed: i64,
+    pub direction: u8,
+    pub multicolor: bool,
+    pub color: String,
+    pub gradient: u8,
+    pub winlock: bool,
+    pub nkro: bool,
+}
+
+/// How deep each key is, in millimeters, and the ones that were calibrated.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct Live {
+    pub values: BTreeMap<usize, f64>,
+    pub calibrated: BTreeSet<usize>,
+}
+
+pub struct Answer {
+    /// `None` when there is nothing new to know.
+    pub result: Result<Option<Arc<Known>>, String>,
+}
+
+/// Several messages of the keyboard become one picture.
+const GATHER: Duration = Duration::from_millis(8);
+/// Windows announces the keyboard before it is ready to talk, and the module waits between two tries.
+const READY: Duration = Duration::from_millis(1600);
+const TRIES: usize = 3;
+
+fn start(tell: impl Fn(Event) + Send + 'static) -> Arc<Panel> {
+    let panel = Arc::new(Panel::new());
+    // Room for one: while it is not read, the keyboard has nothing to add.
+    let (ring, rung) = sync_channel(1);
+    panel.on_change(Box::new(move || {
+        let _ = ring.try_send(());
+    }));
+    let live = panel.clone();
+    spawn(move || {
+        for () in rung {
+            sleep(GATHER);
+            if let Ok(live) = serde_json::from_value(live.handle("GET", LIVE, &[]).body) {
+                tell(Event::Depth(Box::new(live)));
+            }
+        }
+    });
+    panel
+}
+
+fn read(state: Value) -> Result<Option<Arc<Known>>, String> {
+    match state["connected"].as_bool() {
+        Some(true) => {
+            let mut known: Known = serde_json::from_value(state).map_err(|e| e.to_string())?;
+            // The newest first; the names end with the day and the time.
+            let time = |name: &String| name.get(name.len().saturating_sub(20)..).unwrap_or("").to_owned();
+            known.backups.sort_by_key(|name| std::cmp::Reverse(time(name)));
+            Ok(Some(Arc::new(known)))
+        }
+        Some(false) => Err(state["error"].as_str().unwrap_or("erro").into()),
+        None => Ok(None),
+    }
+}
+
+fn ask(panel: &Panel, order: &Order) -> Result<Option<Arc<Known>>, String> {
+    if order.path == STATE {
+        for _ in 1..TRIES {
+            let state = read(panel.handle("GET", STATE, &[]).body);
+            if state.is_ok() || !device::plugged() {
+                return state;
+            }
+            sleep(READY);
+        }
+        return read(panel.handle("GET", STATE, &[]).body);
+    }
+    let reply = panel.handle("POST", order.path, order.body.to_string().as_bytes());
+    match reply.status {
+        200 => read(reply.body),
+        _ => Err(reply.body["error"].as_str().unwrap_or("erro").into()),
+    }
+}
+
+/// The keyboard is only opened when the first order comes. They are done one at a time.
+pub fn serve(orders: Receiver<Order>, tell: impl Fn(Event) + Clone + Send + 'static) {
+    let mut panel = None;
+    for order in orders {
+        let panel = panel.get_or_insert_with(|| start(tell.clone()));
+        let result = ask(panel, &order);
+        tell(Event::Keyboard(Box::new(Answer { result })));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn depths_and_missing_keyboards_are_understood() {
+        let live: Live = serde_json::from_value(json!({ "mode": "test", "values": { "17": 1.2 }, "calibrated": [31] })).unwrap();
+        assert_eq!((live.values[&17], live.calibrated.contains(&31)), (1.2, true));
+        assert_eq!(read(json!({ "connected": false, "error": "sem cabo" })), Err("sem cabo".into()));
+        assert_eq!(read(json!({})), Ok(None));
+    }
+}

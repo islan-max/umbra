@@ -159,6 +159,17 @@ impl Model {
         self.parts.iter().position(|part| part.name == name)
     }
 
+    /// The smallest and the largest corner of a part.
+    pub fn corners(&self, part: usize) -> [Vec3; 2] {
+        let start = [[f32::MAX; 3], [f32::MIN; 3]];
+        self.parts[part].groups.iter().fold(start, |[low, high], [a, b]| {
+            [
+                std::array::from_fn(|k| low[k].min(a[k])),
+                std::array::from_fn(|k| high[k].max(b[k])),
+            ]
+        })
+    }
+
     /// A place marked in the file.
     pub fn point(&self, name: &str) -> Option<Vec3> {
         self.points.iter().find(|(known, _)| known == name).map(|&(_, at)| at)

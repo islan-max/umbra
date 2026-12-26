@@ -5,9 +5,10 @@ use egui::{Align2, Event, PointerButton, Sense, Stroke, Ui, vec2};
 use umbra_mouse::protocol::MACRO_BYTES;
 
 use super::BUTTONS;
-use super::buttons::{key_list, listening_box, part};
-use super::edit::{Edit, Listen, Press, Question, Then};
+use super::buttons::{key_list, listening_box};
+use super::edit::{Edit, Listen, Press, Then};
 use super::settings::{Button, Macro, Mode, Step};
+use crate::dialog::Question;
 use crate::names;
 use crate::theme::*;
 use crate::widgets::*;

@@ -2,9 +2,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod devices;
+mod dialog;
 mod files;
 mod frame;
 mod gpu;
+mod keyboard;
 mod mouse;
 mod names;
 mod shadow;
@@ -38,6 +40,9 @@ use ui::After;
 pub enum Event {
     Devices(Box<devices::News>),
     Answer(Box<devices::Answer>),
+    Keyboard(Box<keyboard::link::Answer>),
+    /// How deep the keys are, while that is being tested.
+    Depth(Box<keyboard::link::Live>),
     Colors,
 }
 
@@ -211,6 +216,7 @@ impl Umbra {
                 let _ = screen.gpu.resize(size.width.max(1), size.height.max(1));
                 if self.window.is_minimized() == Some(true) {
                     screen.gpu.rest();
+                    self.state.leave();
                 }
                 self.shade();
                 return self.refresh();
@@ -244,6 +250,9 @@ struct App {
 impl App {
     fn finish(&mut self, el: &ActiveEventLoop, result: Result<After, Box<dyn Error>>) {
         let Some(umbra) = &mut self.umbra else { return };
+        if let Ok(After::Close) = result {
+            umbra.state.leave();
+        }
         if let Some(order) = &self.order {
             umbra.state.orders().into_iter().for_each(order);
         }
@@ -278,15 +287,10 @@ impl ApplicationHandler<Event> for App {
                 self.umbra = Some(umbra);
                 // Up to a thousand messages a second, that only one test needs.
                 el.listen_device_events(DeviceEvents::Never);
-                let (proxy, other) = (self.proxy.clone(), self.proxy.clone());
-                self.order = Some(Box::new(devices::start(
-                    move |news| {
-                        let _ = proxy.send_event(Event::Devices(Box::new(news)));
-                    },
-                    move |answer| {
-                        let _ = other.send_event(Event::Answer(Box::new(answer)));
-                    },
-                )));
+                let proxy = self.proxy.clone();
+                self.order = Some(Box::new(devices::start(move |event| {
+                    let _ = proxy.send_event(event);
+                })));
             }
             Err(error) => {
                 self.failure = Some(error);
@@ -312,13 +316,10 @@ impl ApplicationHandler<Event> for App {
     fn user_event(&mut self, el: &ActiveEventLoop, event: Event) {
         let Some(umbra) = &mut self.umbra else { return };
         match event {
-            Event::Devices(news) => umbra.state.news = *news,
-            Event::Answer(answer) => {
-                umbra.state.answer(*answer);
-                if umbra.leaving && !umbra.state.busy() {
-                    return el.exit();
-                }
-            }
+            Event::Devices(news) => umbra.state.learn(*news),
+            Event::Answer(answer) => umbra.state.answer(*answer),
+            Event::Keyboard(answer) => umbra.state.keyboard.receive(*answer),
+            Event::Depth(live) => umbra.state.keyboard.feel(*live),
             Event::Colors => {
                 let accent = theme::accent();
                 if accent == umbra.state.accent {
@@ -329,6 +330,9 @@ impl ApplicationHandler<Event> for App {
                     theme::style(&screen.egui, accent);
                 }
             }
+        }
+        if umbra.leaving && !umbra.state.busy() {
+            return el.exit();
         }
         umbra.window.request_redraw();
     }

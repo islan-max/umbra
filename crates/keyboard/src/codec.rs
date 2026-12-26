@@ -6,7 +6,7 @@ use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use umbra_core::Result;
+use umbra_core::{Notify, Result};
 
 // ---------------------------------------------------------------- key catalog
 const KB: u8 = 0x10;
@@ -78,7 +78,7 @@ impl Catalog {
         self.get(id).ok_or_else(|| format!("tecla desconhecida: {id}"))
     }
 
-    fn id_of(&self, raw: [u8; 3]) -> Option<&str> {
+    pub fn id_of(&self, raw: [u8; 3]) -> Option<&str> {
         self.by_bytes.get(&raw).map(|&i| self.entries[i].id.as_str())
     }
 
@@ -344,6 +344,17 @@ pub fn key_action(raw: [u8; 3]) -> Action {
     }
     if raw == [0, 0, 0] {
         return Action::Empty;
+    }
+    // In its Mac mode (Fn + X) the keyboard itself writes these: a modifier as a combination without a key,
+    // by its bit or by its number in the USB standard, and another Fn.
+    let plain = match raw {
+        [COMBO, number @ 0xE0..=0xE7, 0] => [KB, 1 << (number - 0xE0), 0],
+        [COMBO, bit, 0] => [KB, bit, 0],
+        [FUNCTION, 0xFF, 0] => [FUNCTION, 1, 0],
+        _ => raw,
+    };
+    if let Some(id) = catalog.id_of(plain) {
+        return Action::Key { id: id.into() };
     }
     if type_ == COMBO {
         let mods: Vec<String> = catalog
@@ -986,6 +997,8 @@ pub struct TravelDecoder {
     pending: Option<(u8, i64)>,
     pub values: std::collections::BTreeMap<u8, i64>,
     pub calibrated: std::collections::BTreeSet<u8>,
+    /// Told after each message of the keyboard.
+    pub bell: Option<Notify>,
 }
 
 impl TravelDecoder {

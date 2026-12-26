@@ -4,6 +4,7 @@ use std::time::Instant;
 use egui::{Align2, Color32, CornerRadius, Id, Painter, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
 use crate::devices::{Answer, Light, News, Order, Status};
+use crate::keyboard;
 use crate::mouse::{self, edit::Listen, edit::Press};
 use crate::stage::Picture;
 use crate::theme::*;
@@ -51,13 +52,17 @@ pub const DEVICES: [Device; 3] = [
     },
 ];
 
+const MOUSE: usize = 0;
+const KEYBOARD: usize = 1;
+
 pub struct State {
     /// `None` is the first screen.
     device: Option<usize>,
     section: usize,
-    pub news: News,
+    news: News,
     pub accent: Color32,
     mouse: mouse::Page,
+    pub keyboard: keyboard::Page,
     /// The 3D model that goes on the screen, if there is one.
     pub picture: Option<Picture>,
 }
@@ -70,6 +75,7 @@ impl State {
             news: News::default(),
             accent: accent(),
             mouse: mouse::Page::default(),
+            keyboard: keyboard::Page::default(),
             picture: None,
         }
     }
@@ -77,6 +83,17 @@ impl State {
     fn open(&mut self, device: Option<usize>) {
         (self.device, self.section) = (device, 0);
         self.mouse.edit.rest();
+        self.keyboard.rest();
+    }
+
+    pub fn learn(&mut self, news: News) {
+        self.keyboard.follow(news.statuses[KEYBOARD].light != Light::Off);
+        self.news = news;
+    }
+
+    /// The window goes away.
+    pub fn leave(&mut self) {
+        self.keyboard.rest();
     }
 
     pub fn answer(&mut self, answer: Answer) {
@@ -85,27 +102,34 @@ impl State {
 
     /// What the devices have to do.
     pub fn orders(&mut self) -> Vec<Order> {
-        std::mem::take(&mut self.mouse.edit.orders)
+        let mut orders = std::mem::take(&mut self.mouse.edit.orders);
+        orders.append(&mut self.keyboard.orders);
+        orders
     }
 
     /// The keyboard is being recorded, so its keys do nothing on the screen.
     pub fn listening(&self) -> bool {
-        self.mouse.edit.listen != Listen::Off
+        self.mouse.edit.listen != Listen::Off || self.keyboard.listening()
     }
 
     pub fn hear(&mut self, key: u8, down: bool) {
         let at = Instant::now();
-        self.mouse.edit.keys.push(Press { key, down, at });
+        if self.keyboard.listening() {
+            self.keyboard.hear(key, down, at);
+        } else {
+            self.mouse.edit.keys.push(Press { key, down, at });
+        }
     }
 
     /// A device is receiving something that should not stop in the middle.
     pub fn busy(&self) -> bool {
-        self.mouse.edit.busy
+        self.mouse.edit.busy || self.keyboard.busy()
     }
 
     /// Another program took the keyboard.
     pub fn quiet(&mut self) {
         self.mouse.edit.quiet();
+        self.keyboard.quiet();
     }
 
     /// Where each message of the mouse is counted, while someone wants to know.
@@ -145,12 +169,18 @@ pub fn draw(ui: &mut Ui, state: &mut State, maximized: bool) -> After {
     menu(ui, state, Rect::from_min_max(pos2(sheet.right(), window.top()), window.max));
     match state.device {
         None => home(ui, state, sheet),
-        Some(0) => {
+        Some(MOUSE) => {
             let picture = state.mouse.draw(ui, sheet, &mut state.section, &state.news, state.accent);
             state.picture = Some(picture);
             state.mouse.edit.ask(ui, sheet, inside);
         }
-        Some(device) => section(&p, state, &DEVICES[device], sheet),
+        Some(KEYBOARD) => {
+            let plugged = state.news.statuses[KEYBOARD].light != Light::Off;
+            let picture = state.keyboard.draw(ui, sheet, state.section, plugged, state.accent);
+            state.picture = Some(picture);
+            state.keyboard.answer(ui, sheet, inside);
+        }
+        Some(device) => missing(&p, &DEVICES[device], sheet),
     }
     dots(ui, window)
 }
@@ -266,9 +296,11 @@ fn menu(ui: &mut Ui, state: &mut State, side: Rect) {
             state.section = i;
         }
     }
-    if state.device == Some(0) {
-        let rest = Rect::from_min_max(pos2(side.left(), y), side.max);
-        state.mouse.edit.footer(ui, rest, &state.news);
+    let rest = Rect::from_min_max(pos2(side.left(), y), side.max);
+    match state.device {
+        Some(MOUSE) => state.mouse.edit.footer(ui, rest, &state.news),
+        Some(KEYBOARD) => state.keyboard.footer(ui, rest),
+        _ => {}
     }
     if let Some(device) = open {
         state.open(device);
@@ -316,17 +348,13 @@ fn home(ui: &mut Ui, state: &mut State, sheet: Rect) {
     }
 }
 
-fn section(p: &Painter, state: &State, device: &Device, sheet: Rect) {
-    let (title, glyph) = device.sections.get(state.section).copied().unwrap_or((device.kind, device.icon));
-    heading(p, sheet, title, device.name);
-    let (what, how) = if device.sections.is_empty() {
-        ("O Umbra ainda não configura o controle", "Ele entra depois do mouse e do teclado")
-    } else {
-        ("Esta parte ainda não chegou aqui", "Por enquanto, ela fica no Umbra atual")
-    };
+fn missing(p: &Painter, device: &Device, sheet: Rect) {
+    heading(p, sheet, device.kind, device.name);
     let middle = sheet.center();
-    p.text(middle - vec2(0.0, 42.0), Align2::CENTER_CENTER, glyph, icon(34.0), GRAY);
+    p.text(middle - vec2(0.0, 42.0), Align2::CENTER_CENTER, device.icon, icon(34.0), GRAY);
+    let what = "O Umbra ainda não configura o controle";
     p.text(middle + vec2(0.0, 6.0), Align2::CENTER_CENTER, what, semibold(15.0), TEXT);
+    let how = "Ele entra depois do mouse e do teclado";
     p.text(middle + vec2(0.0, 30.0), Align2::CENTER_CENTER, how, text(13.0), DIM);
 }
 
@@ -390,7 +418,7 @@ mod tests {
         assert!(state.picture.is_none());
         click(&egui, &mut state, pos2(1080.0, 168.0));
         let picture = state.picture.take().unwrap();
-        assert!(picture.look.lit.is_empty() && picture.view.turn == 0.0);
+        assert!(picture.look.tints.is_empty() && picture.view.turn == 0.0);
         assert_eq!(picture.size, [968, 614]);
 
         // The label of the left click, and then an empty place.

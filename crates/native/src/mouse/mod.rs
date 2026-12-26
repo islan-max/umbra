@@ -14,11 +14,11 @@ use egui::{
     Color32, CursorIcon, Frame, Id, Key, Margin, Painter, Pos2, Rect, ScrollArea, Sense, Shape, Stroke, StrokeKind, Ui, UiBuilder, pos2,
     vec2,
 };
-use umbra_gfx::{Camera, Look, Model, View};
+use umbra_gfx::{Camera, Look, Model, Tint, View};
 
 use crate::devices::News;
 use crate::names;
-use crate::stage::{self, Picture};
+use crate::stage::{self, Orbit, Picture};
 use crate::theme::*;
 use crate::ui::heading;
 use crate::widgets::{fitted, hover};
@@ -95,10 +95,7 @@ struct Dots {
 pub struct Page {
     /// Read from the file when the page is first seen.
     model: Option<Rc<Model>>,
-    view: View,
-    /// When the camera started going to another view, and from where.
-    trip: Option<(f64, View)>,
-    zoom: f32,
+    orbit: Orbit,
     dots: Option<Dots>,
     places: labels::Places,
     selected: Option<usize>,
@@ -111,9 +108,7 @@ impl Default for Page {
     fn default() -> Self {
         Self {
             model: None,
-            view: HOME,
-            trip: None,
-            zoom: 1.0,
+            orbit: Orbit::new(HOME),
             dots: None,
             places: labels::USUAL,
             selected: None,
@@ -132,30 +127,9 @@ impl Page {
     fn select(&mut self, button: Option<usize>, now: f64) {
         self.edit.rest();
         self.selected = button;
-        self.trip = Some((now, self.view));
+        self.orbit.leave(now);
         if button.is_some() {
             self.edit.go = Some(0);
-        }
-    }
-
-    /// Moves the camera a bit closer to where it is going.
-    fn travel(&mut self, ui: &Ui) {
-        let Some((start, from)) = self.trip else { return };
-        let to = self.selected.map_or(SECTIONS[self.section].2, |button| BUTTONS[button].2);
-        let time = ((ui.input(|input| input.time) - start) / 0.75).min(1.0) as f32;
-        let done = 1.0 - (1.0 - time).powi(3);
-        let whole = std::f32::consts::TAU;
-        let around = (to.azimuth - from.azimuth + whole / 2.0).rem_euclid(whole) - whole / 2.0; // the shortest way
-        self.view = View {
-            azimuth: from.azimuth + around * done,
-            polar: from.polar + (to.polar - from.polar) * done,
-            distance: from.distance + (to.distance - from.distance) * done,
-            turn: 0.0,
-        };
-        if time < 1.0 {
-            ui.ctx().request_repaint();
-        } else {
-            self.trip = None;
         }
     }
 
@@ -173,7 +147,7 @@ impl Page {
                 self.edit.rest();
                 self.selected = None;
             }
-            self.trip = Some((now, self.view));
+            self.orbit.leave(now);
         }
 
         // Esc closes one thing at a time.
@@ -208,23 +182,15 @@ impl Page {
             .with_clip_rect(Rect::from_min_max(sheet.min, pos2(column.left(), sheet.bottom())));
         heading(&p, sheet, SECTIONS[self.section].0, SECTIONS[self.section].1);
         let stage = ui.interact(free, Id::new("mouse"), Sense::click_and_drag());
-        if stage.dragged() && stage.drag_delta() != vec2(0.0, 0.0) {
-            self.trip = None;
-            self.view.azimuth -= stage.drag_delta().x * 0.008;
-            self.view.polar = (self.view.polar - stage.drag_delta().y * 0.008).clamp(0.08, 1.5);
-        }
-        if stage.contains_pointer() {
-            let wheel = ui.input(|input| input.smooth_scroll_delta.y);
-            self.zoom = (self.zoom * (-wheel * 0.0015).exp()).clamp(0.6, 1.4);
-        }
-        self.travel(ui);
+        let to = self.selected.map_or(SECTIONS[self.section].2, |button| BUTTONS[button].2);
+        self.orbit.follow(ui, &stage, 1.5, to);
         let over = ui
             .ctx()
             .animate_bool_with_time_and_easing(Id::new("turn"), self.selected == Some(UNDERNEATH), 0.6, |t| t * t * (3.0 - 2.0 * t));
         let view = View {
-            distance: self.view.distance * self.zoom,
+            distance: self.orbit.distance(),
             turn: over,
-            ..self.view
+            ..self.orbit.view
         };
         let camera = Camera::new(&view, model.middle, aspect);
         let parts = BUTTONS.map(|(_, part, _)| model.part(part).expect(part));
@@ -281,14 +247,18 @@ impl Page {
                 _ => 0.0,
             };
             let lit = ui.ctx().animate_value_with_time(Id::new(("lit", button)), goal, 0.12);
-            (lit > 0.0).then_some((parts[button], lit))
+            (lit > 0.0).then_some(Tint {
+                part: parts[button],
+                color: [accent.r(), accent.g(), accent.b()],
+                amount: lit,
+            })
         });
         Picture {
             view,
             look: Look {
                 colors: if news.mouse.black { BLACK } else { WHITE },
-                lit: lit.collect(),
-                accent: [accent.r(), accent.g(), accent.b()],
+                tints: lit.collect(),
+                ..Default::default()
             },
             size: [area.width(), area.height()].map(|side| (side * scale).round() as u32),
             model,

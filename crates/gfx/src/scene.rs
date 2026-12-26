@@ -29,14 +29,23 @@ macro_rules! shader {
     };
 }
 
+/// A part that takes another color, and glows with it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tint {
+    pub part: usize,
+    pub color: [u8; 3],
+    /// From 0 to 1.
+    pub amount: f32,
+}
+
 /// What changes in a model besides the point of view.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Look {
     /// Color of the materials that differ from the file.
     pub colors: &'static [(&'static str, u32)],
-    /// Parts tinted with the accent, and how much.
-    pub lit: Vec<(usize, f32)>,
-    pub accent: [u8; 3],
+    pub tints: Vec<Tint>,
+    /// Parts below their place, and how much.
+    pub sunk: Vec<(usize, f32)>,
 }
 
 #[repr(C)]
@@ -337,7 +346,6 @@ impl Scene {
 
     /// Tells the shaders about every part.
     fn fill(&self, camera: &Camera, model: &Model, about: &Look) {
-        let accent = linear(about.accent);
         for (index, (part, buffer)) in model.parts.iter().zip(&self.parts).enumerate() {
             let material = &part.material;
             let [r, g, b, _] = material.surface.base_color_factor;
@@ -345,19 +353,21 @@ impl Scene {
                 Some((_, hex)) => linear([(hex >> 16) as u8, (hex >> 8) as u8, *hex as u8]),
                 None => [r, g, b],
             };
-            let lit = about.lit.iter().find(|(part, _)| *part == index).map_or(0.0, |(_, lit)| *lit);
+            let tint = about.tints.iter().find(|tint| tint.part == index);
+            let (tint, amount) = tint.map_or(([0.0; 3], 0.0), |tint| (linear(tint.color), tint.amount));
+            let sunk = about.sunk.iter().find(|(part, _)| *part == index).map_or(0.0, |(_, depth)| *depth);
             let [x, y, z] = part.place;
             let place = [
                 [part.scale, 0.0, 0.0, 0.0],
                 [0.0, part.scale, 0.0, 0.0],
                 [0.0, 0.0, part.scale, 0.0],
-                [x, y, z, 1.0],
+                [x, y - sunk, z, 1.0],
             ];
             let data = PartData {
                 world: mul(place, camera.world),
-                color: std::array::from_fn(|i| color[i] + (accent[i] - color[i]) * lit),
+                color: std::array::from_fn(|i| color[i] + (tint[i] - color[i]) * amount),
                 roughness: material.surface.roughness_factor,
-                glow: std::array::from_fn(|i| material.emissive_factor[i] + accent[i] * lit * 0.5),
+                glow: std::array::from_fn(|i| material.emissive_factor[i] + tint[i] * amount * 0.5),
                 metal: material.surface.metallic_factor,
             };
             self.write(buffer, &data);
