@@ -615,7 +615,7 @@ fn write(p: &Painter, at: Pos2, text: &str, size: f32, color: Color32, room: f32
     let size = half_steps(size);
     let wide = p.layout_no_wrap(text.into(), semibold(size), color).size().x;
     // The top is narrower than the key.
-    let size = half_steps(size * (room * 0.68 / wide).clamp(0.75, 1.0));
+    let size = half_steps(size * (room * 0.57 / wide).clamp(0.65, 1.0));
     let galley = fitted(p, text, semibold(size), color, room * 0.88);
     let size = galley.size();
     p.galley(at - size / 2.0, galley, color);
