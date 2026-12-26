@@ -260,7 +260,7 @@ mod tests {
     };
 
     fn mouse() -> Model {
-        Model::new(include_bytes!("../../../web/mouse/mouse.glb")).unwrap()
+        Model::new(include_bytes!("../../app/models/mouse.glb")).unwrap()
     }
 
     #[test]

@@ -133,12 +133,4 @@ impl Module for Panel {
             Err(Error::Invalid(message)) => Reply::error(400, message),
         }
     }
-
-    fn tick(&self) {
-        self.controller.stop_live_if_abandoned(5);
-    }
-
-    fn stop(&self) {
-        self.controller.stop_live_if_abandoned(0);
-    }
 }

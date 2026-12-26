@@ -228,7 +228,7 @@ pub mod tests {
 
     #[test]
     fn depths_and_missing_keyboards_are_understood() {
-        let live: Live = serde_json::from_value(json!({ "mode": "test", "values": { "17": 1.2 }, "calibrated": [31] })).unwrap();
+        let live: Live = serde_json::from_value(json!({ "values": { "17": 1.2 }, "calibrated": [31] })).unwrap();
         assert_eq!((live.values[&17], live.calibrated.contains(&31)), (1.2, true));
         assert_eq!(read(json!({ "connected": false, "error": "sem cabo" })), Err("sem cabo".into()));
         assert_eq!(read(json!({})), Ok(None));

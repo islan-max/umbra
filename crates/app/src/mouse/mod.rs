@@ -25,7 +25,7 @@ use crate::widgets::{fitted, hover};
 use edit::{Edit, Group};
 pub use sensor::Meter;
 
-static FILE: &[u8] = include_bytes!("../../../../web/mouse/mouse.glb");
+static FILE: &[u8] = include_bytes!("../../models/mouse.glb");
 const WHITE: &[(&str, u32)] = &[("shell", 0xB9BAC0), ("base", 0x17171A), ("logo", 0x46474E)];
 const BLACK: &[(&str, u32)] = &[("shell", 0x1C1C1F), ("base", 0x111113), ("logo", 0x8E8F96)];
 
