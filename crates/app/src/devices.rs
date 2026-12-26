@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use umbra_core::Module;
 
 use crate::Event;
+use crate::controller;
 use crate::files;
 use crate::keyboard::link;
 use crate::mouse::settings::Settings;
@@ -53,6 +54,7 @@ pub struct News {
 pub enum Device {
     Mouse,
     Keyboard,
+    Controller,
 }
 
 /// Something to do away from the screen, in the words of `Module::handle`.
@@ -104,7 +106,8 @@ fn mouse(state: &Value) -> Status {
     Status { light, text, battery }
 }
 
-fn keyboard(plugged: bool) -> Status {
+/// For the devices that only say whether they are there.
+fn present(plugged: bool) -> Status {
     let (light, text) = if plugged {
         (Light::On, "Conectado")
     } else {
@@ -114,13 +117,6 @@ fn keyboard(plugged: bool) -> Status {
         light,
         text,
         battery: None,
-    }
-}
-
-fn controller() -> Status {
-    Status {
-        text: "Ainda sem suporte",
-        ..Default::default()
     }
 }
 
@@ -166,6 +162,9 @@ pub fn start(tell: impl Fn(Event) + Clone + Send + 'static) -> impl Fn(Order) + 
     let (keyboard_box, keyboard_orders) = channel();
     let keyboard_tell = tell.clone();
     spawn(move || link::serve(keyboard_orders, keyboard_tell));
+    let (controller_box, controller_orders) = channel();
+    let controller_tell = tell.clone();
+    spawn(move || controller::link::serve(controller_orders, controller_tell));
     spawn(move || {
         let panel = Arc::new(umbra_mouse::Panel::new());
         let (bell, watcher) = (post_box.clone(), post_box.clone());
@@ -194,7 +193,11 @@ pub fn start(tell: impl Fn(Event) + Clone + Send + 'static) -> impl Fn(Order) + 
         loop {
             let state = panel.handle("GET", "api/state", &[]).body;
             let now = News {
-                statuses: [mouse(&state), keyboard(umbra_keyboard::device::plugged()), controller()],
+                statuses: [
+                    mouse(&state),
+                    present(umbra_keyboard::device::plugged()),
+                    present(umbra_controller::plugged()),
+                ],
                 mouse: setup(&state),
             };
             let awake = now.statuses[0].light == Light::On;
@@ -226,6 +229,9 @@ pub fn start(tell: impl Fn(Event) + Clone + Send + 'static) -> impl Fn(Order) + 
         }
         Device::Keyboard => {
             let _ = keyboard_box.send(order);
+        }
+        Device::Controller => {
+            let _ = controller_box.send(order);
         }
     }
 }

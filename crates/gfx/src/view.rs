@@ -28,6 +28,24 @@ pub fn mul(a: Matrix, b: Matrix) -> Matrix {
     a.map(|row| std::array::from_fn(|c| (0..4).map(|k| row[k] * b[k][c]).sum()))
 }
 
+/// Turns around `pivot`. The direction of `by` is the axis and its length the angle, in radians.
+pub fn turned(by: Vec3, pivot: Vec3) -> Matrix {
+    let angle = dot(by, by).sqrt();
+    let axis = if angle > 0.0 { by.map(|x| x / angle) } else { [1.0, 0.0, 0.0] };
+    let (sin, cos) = angle.sin_cos();
+    let mut m: Matrix = [[0.0; 4]; 4];
+    for (i, row) in m.iter_mut().take(3).enumerate() {
+        let side: Vec3 = std::array::from_fn(|k| (k == i) as u8 as f32);
+        let across = cross(axis, side);
+        for k in 0..3 {
+            row[k] = side[k] * cos + across[k] * sin + axis[k] * axis[i] * (1.0 - cos);
+        }
+    }
+    let moved = transform(pivot, &m);
+    m[3] = [pivot[0] - moved[0], pivot[1] - moved[1], pivot[2] - moved[2], 1.0];
+    m
+}
+
 fn transform([x, y, z]: Vec3, m: &Matrix) -> [f32; 4] {
     std::array::from_fn(|c| x * m[0][c] + y * m[1][c] + z * m[2][c] + m[3][c])
 }
@@ -123,5 +141,22 @@ impl Camera {
 
     fn inside(&self, v: Vec3) -> Vec3 {
         std::array::from_fn(|i| dot(v, [self.world[i][0], self.world[i][1], self.world[i][2]]))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_turn_keeps_the_pivot_and_takes_up_to_the_front() {
+        let quarter = turned([std::f32::consts::FRAC_PI_2, 0.0, 0.0], [1.0, 2.0, 3.0]);
+        let near = |at: Vec3, to: Vec3| {
+            let found = transform(at, &quarter);
+            assert!((0..3).all(|k| (found[k] - to[k]).abs() < 1e-5), "{found:?}");
+        };
+        near([1.0, 2.0, 3.0], [1.0, 2.0, 3.0]);
+        near([1.0, 3.0, 3.0], [1.0, 2.0, 4.0]);
+        assert_eq!(turned([0.0; 3], [1.0, 2.0, 3.0])[3], [0.0, 0.0, 0.0, 1.0]);
     }
 }

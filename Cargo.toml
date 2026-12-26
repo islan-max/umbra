@@ -19,6 +19,7 @@ umbra-gfx = { path = "crates/gfx" }
 umbra-hid = { path = "crates/hid" }
 umbra-mouse = { path = "crates/mouse" }
 umbra-keyboard = { path = "crates/keyboard" }
+umbra-controller = { path = "crates/controller" }
 
 [profile.release]
 opt-level = "z"
