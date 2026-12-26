@@ -37,6 +37,7 @@ A `main` recebe apenas versões.
 
 Protocolo do mouse conferido com [attack-shark-x11-driver](https://github.com/HarukaYamamoto0/attack-shark-x11-driver) (MIT).
 Interface com [egui](https://github.com/emilk/egui) (MIT ou Apache 2.0).
+Luz da cena 3D baseada na do [three.js](https://threejs.org) (MIT).
 Modelo 3D do mouse feito a partir de [Razer Basilisk V3](https://sketchfab.com/3d-models/razer-basilisk-v3-02ea1e3f51e34b59ab0140fb85a6b191),
 de thegraphicsgeek ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), com corpo e peças refeitos.
 
