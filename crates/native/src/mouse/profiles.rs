@@ -2,8 +2,9 @@
 use egui::Ui;
 use serde_json::json;
 
-use super::edit::{Edit, Question, Then};
+use super::edit::{Edit, Then};
 use crate::devices::{EXPORT, IMPORT, News};
+use crate::dialog::Question;
 use crate::widgets::*;
 
 impl Edit {

@@ -1,5 +1,5 @@
 //! What a button does: functions, keys and macros.
-use egui::{Align2, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use egui::{Align2, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
 use super::edit::{Edit, Group, Listen};
 use super::settings::Button;
@@ -126,8 +126,4 @@ pub fn listening_box(ui: &mut Ui, height: f32, on: bool, name: &str, about: &str
     p.galley(pos2(x - title.size().x / 2.0, y - 10.0 - title.size().y / 2.0), title, TEXT);
     p.text(pos2(x, y + 13.0), Align2::CENTER_CENTER, about, text(12.5), DIM);
     response
-}
-
-pub fn part(area: Rect, from: f32, width: f32) -> Rect {
-    Rect::from_min_size(pos2(area.left() + from, area.top()), vec2(width, area.height()))
 }

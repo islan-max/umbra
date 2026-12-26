@@ -75,6 +75,11 @@ fn known_bytes_from_the_keyboard() {
     assert_eq!(key_action([0x10, 0, 0x29]), key("Escape"));
     assert_eq!(key_action([0x10, 0x02, 0]), key("ShiftLeft"));
     assert_eq!(key_action([0x60, 1, 0]), key("WakeUp"));
+    // What the keyboard writes by itself in its Mac mode.
+    assert_eq!(key_action([0x70, 0x04, 0]), key("AltLeft"));
+    assert_eq!(key_action([0x70, 0x08, 0]), key("MetaLeft"));
+    assert_eq!(key_action([0x70, 0xE6, 0]), key("AltRight"));
+    assert_eq!(key_action([0x60, 0xFF, 0]), key("WakeUp"));
 }
 
 #[test]

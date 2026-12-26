@@ -7,7 +7,9 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use umbra_core::Module;
 
+use crate::Event;
 use crate::files;
+use crate::keyboard::link;
 use crate::mouse::settings::Settings;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -47,9 +49,16 @@ pub struct News {
     pub mouse: Mouse,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Device {
+    Mouse,
+    Keyboard,
+}
+
 /// Something to do away from the screen, in the words of `Module::handle`.
 #[derive(Debug, PartialEq)]
 pub struct Order {
+    pub to: Device,
     pub path: &'static str,
     pub body: Value,
 }
@@ -149,11 +158,14 @@ fn import(panel: &dyn Module) -> Result<Value, String> {
     post(panel, "api/profile", &body)
 }
 
-/// `news` gets what is known once, and again whenever something is different. `answer` gets what came out
-/// of each order, after the news it caused. Orders go through what this returns.
-pub fn start(news: impl Fn(News) + Send + 'static, answer: impl Fn(Answer) + Send + 'static) -> impl Fn(Order) + 'static {
+/// `tell` gets what is known once, and again whenever something is different, and what came out of each
+/// order, after the news it caused. Orders go through what this returns.
+pub fn start(tell: impl Fn(Event) + Clone + Send + 'static) -> impl Fn(Order) + 'static {
     let (post_box, inbox) = channel();
     let orders = post_box.clone();
+    let (keyboard_box, keyboard_orders) = channel();
+    let keyboard_tell = tell.clone();
+    spawn(move || link::serve(keyboard_orders, keyboard_tell));
     spawn(move || {
         let panel = Arc::new(umbra_mouse::Panel::new());
         let (bell, watcher) = (post_box.clone(), post_box.clone());
@@ -187,10 +199,10 @@ pub fn start(news: impl Fn(News) + Send + 'static, answer: impl Fn(Answer) + Sen
             };
             let awake = now.statuses[0].light == Light::On;
             if shown.as_ref() != Some(&now) {
-                news(now.clone());
+                tell(Event::Devices(Box::new(now.clone())));
                 shown = Some(now);
             }
-            answers.drain(..).for_each(&answer);
+            answers.drain(..).for_each(|answer| tell(Event::Answer(Box::new(answer))));
             // The mouse says when it wakes up, but not when it falls asleep.
             let first = if awake {
                 inbox.recv_timeout(SLEEPS_AFTER).ok()
@@ -208,8 +220,13 @@ pub fn start(news: impl Fn(News) + Send + 'static, answer: impl Fn(Answer) + Sen
             }
         }
     });
-    move |order| {
-        let _ = orders.send(Mail::Do(order));
+    move |order| match order.to {
+        Device::Mouse => {
+            let _ = orders.send(Mail::Do(order));
+        }
+        Device::Keyboard => {
+            let _ = keyboard_box.send(order);
+        }
     }
 }
 

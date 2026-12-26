@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use umbra_core::{Result as Plain, unhex};
+use umbra_core::{Notify, Result as Plain, unhex};
 
 use crate::codec::{self, Action, Info, Item, Macro, TravelDecoder};
 use crate::device::*;
@@ -147,6 +147,7 @@ impl Controller {
             "keys": actions(&data["keys"]),
             "defaultKeys": actions(&data["default_keys"]),
             "fnKeys": actions(&data["fn_keys"]),
+            "fnDefault": actions(&data["fn_default"]),
             // An all-zero Fn area means the firmware has no editable Fn layer
             // (the official software applies the same test).
             "fnSupported": data["fn_default"].iter().any(|&b| b != 0) || data["fn_keys"].iter().any(|&b| b != 0),
@@ -373,6 +374,11 @@ impl Controller {
         }
         *live = (wanted, Instant::now());
         Ok(())
+    }
+
+    /// `notify` is called whenever `live` has something new.
+    pub fn on_live(&self, notify: Notify) {
+        self.travel.lock().unwrap().bell = Some(notify);
     }
 
     pub fn live(&self) -> Value {

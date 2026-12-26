@@ -5,5 +5,5 @@ mod scene;
 mod view;
 
 pub use model::Model;
-pub use scene::{Look, Scene};
+pub use scene::{Look, Scene, Tint};
 pub use view::{Camera, View};

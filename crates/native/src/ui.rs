@@ -4,6 +4,7 @@ use std::time::Instant;
 use egui::{Align2, Color32, CornerRadius, Id, Painter, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
 use crate::devices::{Answer, Light, News, Order, Status};
+use crate::keyboard;
 use crate::mouse::{self, edit::Listen, edit::Press};
 use crate::stage::Picture;
 use crate::theme::*;
@@ -51,13 +52,17 @@ pub const DEVICES: [Device; 3] = [
     },
 ];
 
+const MOUSE: usize = 0;
+const KEYBOARD: usize = 1;
+
 pub struct State {
     /// `None` is the first screen.
     device: Option<usize>,
     section: usize,
-    pub news: News,
+    news: News,
     pub accent: Color32,
     mouse: mouse::Page,
+    pub keyboard: keyboard::Page,
     /// The 3D model that goes on the screen, if there is one.
     pub picture: Option<Picture>,
 }
@@ -70,6 +75,7 @@ impl State {
             news: News::default(),
             accent: accent(),
             mouse: mouse::Page::default(),
+            keyboard: keyboard::Page::default(),
             picture: None,
         }
     }
@@ -77,6 +83,17 @@ impl State {
     fn open(&mut self, device: Option<usize>) {
         (self.device, self.section) = (device, 0);
         self.mouse.edit.rest();
+        self.keyboard.open();
+    }
+
+    pub fn learn(&mut self, news: News) {
+        self.keyboard.follow(news.statuses[KEYBOARD].light != Light::Off);
+        self.news = news;
+    }
+
+    /// The window goes away.
+    pub fn leave(&mut self) {
+        self.keyboard.rest();
     }
 
     pub fn answer(&mut self, answer: Answer) {
@@ -85,27 +102,34 @@ impl State {
 
     /// What the devices have to do.
     pub fn orders(&mut self) -> Vec<Order> {
-        std::mem::take(&mut self.mouse.edit.orders)
+        let mut orders = std::mem::take(&mut self.mouse.edit.orders);
+        orders.append(&mut self.keyboard.orders);
+        orders
     }
 
     /// The keyboard is being recorded, so its keys do nothing on the screen.
     pub fn listening(&self) -> bool {
-        self.mouse.edit.listen != Listen::Off
+        self.mouse.edit.listen != Listen::Off || self.keyboard.listening()
     }
 
     pub fn hear(&mut self, key: u8, down: bool) {
         let at = Instant::now();
-        self.mouse.edit.keys.push(Press { key, down, at });
+        if self.keyboard.listening() {
+            self.keyboard.hear(key, down, at);
+        } else {
+            self.mouse.edit.keys.push(Press { key, down, at });
+        }
     }
 
     /// A device is receiving something that should not stop in the middle.
     pub fn busy(&self) -> bool {
-        self.mouse.edit.busy
+        self.mouse.edit.busy || self.keyboard.busy()
     }
 
     /// Another program took the keyboard.
     pub fn quiet(&mut self) {
         self.mouse.edit.quiet();
+        self.keyboard.quiet();
     }
 
     /// Where each message of the mouse is counted, while someone wants to know.
@@ -145,12 +169,18 @@ pub fn draw(ui: &mut Ui, state: &mut State, maximized: bool) -> After {
     menu(ui, state, Rect::from_min_max(pos2(sheet.right(), window.top()), window.max));
     match state.device {
         None => home(ui, state, sheet),
-        Some(0) => {
+        Some(MOUSE) => {
             let picture = state.mouse.draw(ui, sheet, &mut state.section, &state.news, state.accent);
             state.picture = Some(picture);
             state.mouse.edit.ask(ui, sheet, inside);
         }
-        Some(device) => section(&p, state, &DEVICES[device], sheet),
+        Some(KEYBOARD) => {
+            let plugged = state.news.statuses[KEYBOARD].light != Light::Off;
+            let picture = state.keyboard.draw(ui, sheet, state.section, plugged, state.accent);
+            state.picture = Some(picture);
+            state.keyboard.answer(ui, sheet, inside);
+        }
+        Some(device) => missing(&p, &DEVICES[device], sheet),
     }
     dots(ui, window)
 }
@@ -266,9 +296,11 @@ fn menu(ui: &mut Ui, state: &mut State, side: Rect) {
             state.section = i;
         }
     }
-    if state.device == Some(0) {
-        let rest = Rect::from_min_max(pos2(side.left(), y), side.max);
-        state.mouse.edit.footer(ui, rest, &state.news);
+    let rest = Rect::from_min_max(pos2(side.left(), y), side.max);
+    match state.device {
+        Some(MOUSE) => state.mouse.edit.footer(ui, rest, &state.news),
+        Some(KEYBOARD) => state.keyboard.footer(ui, rest),
+        _ => {}
     }
     if let Some(device) = open {
         state.open(device);
@@ -316,17 +348,13 @@ fn home(ui: &mut Ui, state: &mut State, sheet: Rect) {
     }
 }
 
-fn section(p: &Painter, state: &State, device: &Device, sheet: Rect) {
-    let (title, glyph) = device.sections.get(state.section).copied().unwrap_or((device.kind, device.icon));
-    heading(p, sheet, title, device.name);
-    let (what, how) = if device.sections.is_empty() {
-        ("O Umbra ainda não configura o controle", "Ele entra depois do mouse e do teclado")
-    } else {
-        ("Esta parte ainda não chegou aqui", "Por enquanto, ela fica no Umbra atual")
-    };
+fn missing(p: &Painter, device: &Device, sheet: Rect) {
+    heading(p, sheet, device.kind, device.name);
     let middle = sheet.center();
-    p.text(middle - vec2(0.0, 42.0), Align2::CENTER_CENTER, glyph, icon(34.0), GRAY);
+    p.text(middle - vec2(0.0, 42.0), Align2::CENTER_CENTER, device.icon, icon(34.0), GRAY);
+    let what = "O Umbra ainda não configura o controle";
     p.text(middle + vec2(0.0, 6.0), Align2::CENTER_CENTER, what, semibold(15.0), TEXT);
+    let how = "Ele entra depois do mouse e do teclado";
     p.text(middle + vec2(0.0, 30.0), Align2::CENTER_CENTER, how, text(13.0), DIM);
 }
 
@@ -334,6 +362,8 @@ fn section(p: &Painter, state: &State, device: &Device, sheet: Rect) {
 mod tests {
     use super::*;
     use egui::{Event, PointerButton, Pos2, RawInput};
+    use keyboard::link::tests::sample;
+    use serde_json::json;
 
     fn click(egui: &egui::Context, state: &mut State, pos: Pos2) -> After {
         click_in(vec2(1180.0, 740.0), egui, state, pos)
@@ -390,7 +420,7 @@ mod tests {
         assert!(state.picture.is_none());
         click(&egui, &mut state, pos2(1080.0, 168.0));
         let picture = state.picture.take().unwrap();
-        assert!(picture.look.lit.is_empty() && picture.view.turn == 0.0);
+        assert!(picture.look.tints.is_empty() && picture.view.turn == 0.0);
         assert_eq!(picture.size, [968, 614]);
 
         // The label of the left click, and then an empty place.
@@ -642,5 +672,220 @@ mod tests {
             assert!(state.picture.take().is_some());
         }
         assert!(!state.listening() && state.meter().is_none());
+    }
+    /// Where some keys of the drawing and the parts of the strip are, in the usual window.
+    const CAPS: Pos2 = pos2(187.0, 258.0);
+    const KEY_A: Pos2 = pos2(247.0, 258.0);
+    const KEY_D: Pos2 = pos2(334.0, 258.0);
+
+    fn section(row: usize) -> Pos2 {
+        pos2(1080.0, 275.0 + 30.0 * row as f32)
+    }
+
+    /// The keyboard page open in one of its sections, with the keyboard already read.
+    fn keyboard_page(row: usize) -> (egui::Context, State) {
+        let egui = egui::Context::default();
+        fonts(&egui).unwrap();
+        let mut state = State::new();
+        style(&egui, state.accent);
+        let mut news = News::default();
+        news.statuses[KEYBOARD].light = Light::On;
+        state.learn(news);
+        click(&egui, &mut state, pos2(1080.0, 198.0));
+        assert_eq!(state.orders()[0].path, "api/state");
+        assert!(state.orders().is_empty() && !state.busy()); // asked only once
+        state.keyboard.receive(sample(&[], &[]));
+        click(&egui, &mut state, section(row));
+        wait(&egui, &mut state);
+        assert_eq!(state.section, row);
+        (egui, state)
+    }
+
+    fn only_order(state: &mut State) -> (&'static str, serde_json::Value) {
+        let mut orders = state.orders();
+        assert_eq!(orders.len(), 1, "{orders:?}");
+        let order = orders.remove(0);
+        assert_eq!(order.to, crate::devices::Device::Keyboard);
+        (order.path, order.body)
+    }
+
+    #[test]
+    fn a_key_takes_another_function() {
+        let (egui, mut state) = keyboard_page(0);
+        click(&egui, &mut state, pos2(52.0, 594.0)); // no key chosen, so nothing to click there
+        assert!(state.orders().is_empty());
+        click(&egui, &mut state, CAPS);
+        wait(&egui, &mut state);
+        click(&egui, &mut state, pos2(52.0, 594.0)); // "A"
+        let action = json!({ "kind": "key", "id": "KeyA" });
+        let body = json!({ "layer": "base", "index": 30, "action": action });
+        assert_eq!(only_order(&mut state), ("api/key", body));
+        assert!(state.busy());
+        state.keyboard.receive(sample(&[], &[]));
+        assert!(!state.busy());
+    }
+
+    #[test]
+    fn a_change_that_fails_reads_the_keyboard_again() {
+        let (egui, mut state) = keyboard_page(5);
+        click(&egui, &mut state, pos2(180.0, 483.0)); // "Várias teclas juntas"
+        assert_eq!(only_order(&mut state), ("api/settings", json!({ "changes": { "nkro": false } })));
+        let result = Err("não respondeu".into());
+        state.keyboard.receive(keyboard::link::Answer { result });
+        assert_eq!(only_order(&mut state).0, "api/state");
+        assert!(!state.busy());
+    }
+
+    #[test]
+    fn everything_goes_back_only_after_a_yes() {
+        let (egui, mut state) = keyboard_page(1);
+        let back = pos2(180.0, 616.0);
+        click(&egui, &mut state, back);
+        assert!(state.orders().is_empty());
+        click(&egui, &mut state, pos2(420.0, 415.0)); // "Cancelar"
+        click(&egui, &mut state, back);
+        click(&egui, &mut state, pos2(580.0, 415.0));
+        assert_eq!(only_order(&mut state), ("api/reset", json!({ "section": "travel" })));
+    }
+
+    #[test]
+    fn the_travel_goes_to_the_chosen_keys() {
+        let (egui, mut state) = keyboard_page(1);
+        click(&egui, &mut state, pos2(745.0, 83.0)); // "WASD"
+        wait(&egui, &mut state);
+        click(&egui, &mut state, pos2(180.0, 513.0)); // "Equilibrado"
+        wait(&egui, &mut state);
+        click(&egui, &mut state, pos2(820.0, 597.0)); // "Aplicar"
+        let (path, body) = only_order(&mut state);
+        assert_eq!((path, &body["keys"]), ("api/travel", &json!([17, 31, 32, 33])));
+        let changes = &body["changes"];
+        assert_eq!((&changes["press"], &changes["rapid"]), (&json!(1.2), &json!(true)));
+        assert_eq!(changes["rapid_press"], 0.3);
+    }
+
+    #[test]
+    fn the_live_test_never_stays_on() {
+        type Leave = fn(&egui::Context, &mut State);
+        let ways: [Leave; 4] = [
+            |egui, state| _ = click(egui, state, pos2(895.0, 472.0)), // "Parar"
+            |egui, state| _ = click(egui, state, section(0)),
+            |egui, state| _ = click(egui, state, pos2(1080.0, 138.0)), // "Início"
+            |_, state| state.leave(),
+        ];
+        for leave in ways {
+            let (egui, mut state) = keyboard_page(1);
+            click(&egui, &mut state, pos2(105.0, 577.0)); // "Testar ao vivo"
+            assert_eq!(only_order(&mut state), ("api/live", json!({ "mode": "test" })));
+            state.keyboard.receive(keyboard::link::Answer { result: Ok(None) });
+            wait(&egui, &mut state);
+            assert!(state.listening() && state.busy());
+            leave(&egui, &mut state);
+            assert_eq!(only_order(&mut state), ("api/live", json!({ "mode": "off" })));
+            assert!(!state.listening() && state.busy()); // the window waits for the answer
+            state.keyboard.receive(keyboard::link::Answer { result: Ok(None) });
+            assert!(!state.busy());
+        }
+    }
+
+    #[test]
+    fn a_level_goes_once_when_the_slider_is_let_go() {
+        let (egui, mut state) = keyboard_page(4);
+        let event = |event| RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1180.0, 740.0))),
+            events: vec![event],
+            ..Default::default()
+        };
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let mut steps = vec![Event::PointerMoved(pos2(422.0, 494.0)), button(pos2(422.0, 494.0), true)];
+        steps.extend((0..20).map(|i| Event::PointerMoved(pos2(422.0 + 6.0 * i as f32, 494.0))));
+        for one in steps {
+            let _ = egui.run_ui(event(one), |root| _ = draw(root, &mut state, false));
+            assert!(state.orders().is_empty());
+        }
+        let _ = egui.run_ui(event(button(pos2(536.0, 494.0), false)), |root| _ = draw(root, &mut state, false));
+        wait(&egui, &mut state);
+        assert_eq!(only_order(&mut state), ("api/settings", json!({ "changes": { "brightness": 2 } })));
+    }
+
+    #[test]
+    fn an_advanced_key_is_made_from_the_drawing() {
+        let (egui, mut state) = keyboard_page(2);
+        click(&egui, &mut state, pos2(200.0, 475.0)); // "SOCD"
+        wait(&egui, &mut state);
+        let save = pos2(888.0, 472.0);
+        click(&egui, &mut state, KEY_A);
+        click(&egui, &mut state, save);
+        assert!(state.orders().is_empty()); // one key is missing
+        click(&egui, &mut state, KEY_D);
+        wait(&egui, &mut state);
+        click(&egui, &mut state, save);
+        let (path, body) = only_order(&mut state);
+        // The sample has its letters in another order.
+        let item = json!({ "type": "socd", "keys": [31, 33], "ids": ["KeyF", "KeyH"], "priority": "last" });
+        assert_eq!((path, body), ("api/advanced", json!({ "items": [item] })));
+    }
+
+    #[test]
+    fn a_macro_is_recorded_from_the_keys() {
+        let (egui, mut state) = keyboard_page(3);
+        let wide = pos2(180.0, 588.0);
+        click(&egui, &mut state, wide); // "Nova macro"
+        wait(&egui, &mut state);
+        let record = pos2(180.0, 547.0);
+        click(&egui, &mut state, record);
+        assert!(state.listening());
+        for (key, down) in [(0xE0, true), (0x06, true), (0x06, false)] {
+            state.hear(key, down);
+        }
+        wait(&egui, &mut state);
+        click(&egui, &mut state, record);
+        assert!(!state.listening());
+        wait(&egui, &mut state);
+        click(&egui, &mut state, pos2(260.0, 588.0)); // "Salvar"
+        let (path, body) = only_order(&mut state);
+        let events = body["macros"][0]["events"].as_array().unwrap();
+        let steps: Vec<_> = events
+            .iter()
+            .map(|one| (one["id"].as_str().unwrap(), one["down"] == true))
+            .collect();
+        assert_eq!(path, "api/macros");
+        assert_eq!(
+            steps,
+            [("ControlLeft", true), ("KeyC", true), ("KeyC", false), ("ControlLeft", false)]
+        );
+    }
+
+    #[test]
+    fn without_the_keyboard_nothing_can_be_changed() {
+        let (egui, mut state) = keyboard_page(0);
+        state.learn(News::default());
+        for row in 0..6 {
+            click(&egui, &mut state, section(row));
+            for place in [CAPS, pos2(52.0, 594.0), pos2(180.0, 483.0), pos2(820.0, 597.0)] {
+                click(&egui, &mut state, place);
+            }
+        }
+        assert!(state.orders().is_empty() && !state.busy());
+        // It comes back, and is read again.
+        let mut news = News::default();
+        news.statuses[KEYBOARD].light = Light::On;
+        state.learn(news);
+        wait(&egui, &mut state);
+        assert_eq!(only_order(&mut state).0, "api/state");
+    }
+
+    #[test]
+    fn every_section_of_the_keyboard_draws_in_the_smallest_window() {
+        let (egui, mut state) = keyboard_page(0);
+        for row in 0..6 {
+            click_in(vec2(900.0, 600.0), &egui, &mut state, pos2(800.0, 275.0 + 30.0 * row as f32));
+            assert_eq!(state.section, row);
+            assert!(state.picture.take().is_some() && state.orders().is_empty());
+        }
     }
 }

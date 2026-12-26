@@ -1,16 +1,17 @@
 //! What is being changed, until it is sent to the mouse.
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use egui::{Align2, Area, CornerRadius, Id, Key, Order as Layer, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use egui::{Align2, CornerRadius, Rect, Ui, pos2, vec2};
 use serde_json::{Value, json};
 
 use super::macros::Recorder;
 use super::sensor::Meter;
 use super::settings::{Button, Macro, Settings};
-use crate::devices::{Answer, EXPORT, IMPORT, Light, News, Order};
+use crate::devices::{Answer, Device, EXPORT, IMPORT, Light, News, Order};
+use crate::dialog::{self, Notice, Question};
 use crate::names;
 use crate::theme::*;
-use crate::widgets::{Kind, button_in, field_in};
+use crate::widgets::{Kind, button_in};
 
 /// The list of functions that is open for a button.
 #[derive(Clone, Copy, PartialEq)]
@@ -45,38 +46,6 @@ pub enum Then {
     DeleteMacro,
 }
 
-/// Something to confirm, or to name.
-pub struct Question {
-    pub text: String,
-    pub name: Option<String>,
-    pub yes: &'static str,
-    pub then: Then,
-    /// Not on the screen yet.
-    pub fresh: bool,
-}
-
-impl Question {
-    pub fn new(text: impl Into<String>, yes: &'static str, then: Then) -> Self {
-        Self {
-            text: text.into(),
-            name: None,
-            yes,
-            then,
-            fresh: true,
-        }
-    }
-
-    pub fn named(self, name: String) -> Self {
-        Self { name: Some(name), ..self }
-    }
-}
-
-struct Notice {
-    text: String,
-    good: bool,
-    until: Instant,
-}
-
 #[derive(Default)]
 pub struct Edit {
     pub draft: Settings,
@@ -94,10 +63,10 @@ pub struct Edit {
     held: u8,
     pub recorder: Recorder,
     pub meter: Meter,
-    pub question: Option<Question>,
+    pub question: Option<Question<Then>>,
     /// The mouse is receiving the settings.
     pub busy: bool,
-    notice: Option<Notice>,
+    notice: Notice,
     pub keys: Vec<Press>,
     pub orders: Vec<Order>,
     /// The section to open next.
@@ -106,15 +75,12 @@ pub struct Edit {
 
 impl Edit {
     pub fn order(&mut self, path: &'static str, body: Value) {
-        self.orders.push(Order { path, body });
+        let to = Device::Mouse;
+        self.orders.push(Order { to, path, body });
     }
 
     pub fn say(&mut self, text: impl Into<String>, good: bool) {
-        self.notice = Some(Notice {
-            text: text.into(),
-            good,
-            until: Instant::now() + Duration::from_secs(5),
-        });
+        self.notice.say(text, good);
     }
 
     /// The profile that is saved, the first time it is known.
@@ -221,7 +187,7 @@ impl Edit {
             return self.say(problem, false);
         }
         self.busy = true;
-        self.notice = None;
+        self.notice.clear();
         self.order("api/apply", json!({ "settings": self.draft }));
     }
 
@@ -243,13 +209,8 @@ impl Edit {
             self.replace(applied.expect("checked above").clone());
         }
 
-        let now = Instant::now();
-        self.notice.take_if(|notice| notice.until <= now);
-        let (about, color) = match &self.notice {
-            Some(notice) => {
-                ui.ctx().request_repaint_after(notice.until - now);
-                (notice.text.as_str(), if notice.good { GREEN } else { RED })
-            }
+        let (about, color) = match self.notice.now(ui) {
+            Some(notice) => notice,
             None if dirty && plugged && !self.busy => ("Alterações ainda não estão no mouse", DIM),
             None if dirty && !self.busy => ("Conecte o receptor para aplicar", DIM),
             None => return,
@@ -261,55 +222,12 @@ impl Edit {
 
     /// The question, over everything else in the sheet.
     pub fn ask(&mut self, ui: &mut Ui, sheet: Rect, round: CornerRadius) {
-        let Some(question) = &mut self.question else { return };
-        let mut answer = None;
-        Area::new(Id::new("question"))
-            .order(Layer::Foreground)
-            .fixed_pos(sheet.min)
-            .show(ui.ctx(), |ui| {
-                ui.allocate_rect(sheet, Sense::click_and_drag());
-                ui.painter().rect_filled(sheet, round, egui::Color32::from_black_alpha(170));
-                let height = if question.name.is_some() { 158.0 } else { 112.0 };
-                let card = Rect::from_center_size(sheet.center(), vec2(360.0, height));
-                ui.painter().rect(card, 14, WINDOW, Stroke::new(1.0, BORDER), StrokeKind::Inside);
-                let inside = card.shrink(20.0);
-                let galley = ui.painter().layout(question.text.clone(), semibold(14.0), TEXT, inside.width());
-                ui.painter().galley(inside.min, galley, TEXT);
-                if let Some(name) = &mut question.name {
-                    let place = Rect::from_min_size(inside.min + vec2(0.0, 32.0), vec2(inside.width(), 34.0));
-                    let field = field_in(ui, place, name, 40);
-                    if question.fresh {
-                        field.request_focus();
-                    }
-                } else if question.fresh
-                    && let Some(focused) = ui.memory(|memory| memory.focused())
-                {
-                    ui.memory_mut(|memory| memory.surrender_focus(focused));
-                }
-                // The Enter that opened the question does not answer it.
-                let fresh = std::mem::take(&mut question.fresh);
-                let pressed = |ui: &Ui, key| !fresh && ui.input(|input| input.key_pressed(key));
-                let half = vec2((inside.width() - 8.0) / 2.0, 32.0);
-                let left = Rect::from_min_size(pos2(inside.left(), inside.bottom() - 32.0), half);
-                if button_in(ui, left, "Cancelar", Kind::Plain) || pressed(ui, Key::Escape) {
-                    answer = Some(false);
-                }
-                let named = question.name.as_ref().is_none_or(|name| !name.trim().is_empty());
-                let kind = if named { Kind::Strong } else { Kind::Disabled };
-                let right = left.translate(vec2(half.x + 8.0, 0.0));
-                let enter = named && pressed(ui, Key::Enter);
-                if button_in(ui, right, question.yes, kind) || enter {
-                    answer = Some(true);
-                }
-            });
-        let Some(yes) = answer else { return };
-        let question = self.question.take().expect("checked above");
-        if yes {
+        if let Some(question) = dialog::ask(&mut self.question, ui, sheet, round) {
             self.agreed(question);
         }
     }
 
-    fn agreed(&mut self, question: Question) {
+    fn agreed(&mut self, question: Question<Then>) {
         let name = question.name.unwrap_or_default().trim().to_string();
         match question.then {
             Then::SelectProfile(index) => self.select_profile(index),

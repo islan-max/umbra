@@ -30,9 +30,8 @@ cargo test --workspace
 Cada aparelho é um crate que implementa `Module` (`crates/core`); o app (`crates/app`) só abre a janela e roteia.
 A interface fica em `web/` e é embutida no executável.
 
-A nova interface, sem WebView2, está em `crates/native`, e os modelos 3D em `crates/gfx`. Por enquanto ela configura só o
-mouse (botões, DPI, desempenho, energia, macros e perfis) e mostra se o teclado está conectado:
-`cargo build --release -p umbra-native`, em `target\release\umbra-nativa.exe`.
+A nova interface, sem WebView2, está em `crates/native`, e os modelos 3D em `crates/gfx`. Ela já configura o mouse e o
+teclado: `cargo build --release -p umbra-native`, em `target\release\umbra-nativa.exe`.
 
 Cada mudança começa em uma issue, é feita em uma branch a partir de `develop` e entra por pull request.
 A `main` recebe apenas versões.

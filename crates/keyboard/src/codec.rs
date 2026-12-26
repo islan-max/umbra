@@ -6,7 +6,7 @@ use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use umbra_core::Result;
+use umbra_core::{Notify, Result};
 
 // ---------------------------------------------------------------- key catalog
 const KB: u8 = 0x10;
@@ -78,7 +78,7 @@ impl Catalog {
         self.get(id).ok_or_else(|| format!("tecla desconhecida: {id}"))
     }
 
-    fn id_of(&self, raw: [u8; 3]) -> Option<&str> {
+    pub fn id_of(&self, raw: [u8; 3]) -> Option<&str> {
         self.by_bytes.get(&raw).map(|&i| self.entries[i].id.as_str())
     }
 
@@ -345,6 +345,17 @@ pub fn key_action(raw: [u8; 3]) -> Action {
     if raw == [0, 0, 0] {
         return Action::Empty;
     }
+    // In its Mac mode (Fn + X) the keyboard itself writes these: a modifier as a combination without a key,
+    // by its bit or by its number in the USB standard, and another Fn.
+    let plain = match raw {
+        [COMBO, number @ 0xE0..=0xE7, 0] => [KB, 1 << (number - 0xE0), 0],
+        [COMBO, bit, 0] => [KB, bit, 0],
+        [FUNCTION, 0xFF, 0] => [FUNCTION, 1, 0],
+        _ => raw,
+    };
+    if let Some(id) = catalog.id_of(plain) {
+        return Action::Key { id: id.into() };
+    }
     if type_ == COMBO {
         let mods: Vec<String> = catalog
             .entries
@@ -572,12 +583,7 @@ pub const LIGHT_MODES: [(u8, &str, &str, &[&str]); 19] = [
     (13, "Ponto", "Só a tecla apertada acende.", &["speed", "color"]),
     (14, "Difusão", "A luz se espalha do centro para fora.", &["direction"]),
     (15, "Varredura", "Uma linha de luz varre o teclado.", &["color"]),
-    (
-        16,
-        "Degradê",
-        "Degradê parado. A cor personalizada NÃO vale aqui: escolha um dos 4 degradês.",
-        &["gradient"],
-    ),
+    (16, "Degradê", "Duas cores paradas, de um dos 4 degradês.", &["gradient"]),
     (17, "Por tecla", "Você pinta cada tecla com a cor que quiser.", &["perkey"]),
     (18, "Desligada", "Apaga as luzes.", &[]),
 ];
@@ -986,6 +992,8 @@ pub struct TravelDecoder {
     pending: Option<(u8, i64)>,
     pub values: std::collections::BTreeMap<u8, i64>,
     pub calibrated: std::collections::BTreeSet<u8>,
+    /// Told after each message of the keyboard.
+    pub bell: Option<Notify>,
 }
 
 impl TravelDecoder {
