@@ -104,7 +104,8 @@ fn mouse(state: &Value) -> Status {
     Status { light, text, battery }
 }
 
-fn keyboard(plugged: bool) -> Status {
+/// For the devices that only say whether they are there.
+fn present(plugged: bool) -> Status {
     let (light, text) = if plugged {
         (Light::On, "Conectado")
     } else {
@@ -114,13 +115,6 @@ fn keyboard(plugged: bool) -> Status {
         light,
         text,
         battery: None,
-    }
-}
-
-fn controller() -> Status {
-    Status {
-        text: "Ainda sem suporte",
-        ..Default::default()
     }
 }
 
@@ -194,7 +188,11 @@ pub fn start(tell: impl Fn(Event) + Clone + Send + 'static) -> impl Fn(Order) + 
         loop {
             let state = panel.handle("GET", "api/state", &[]).body;
             let now = News {
-                statuses: [mouse(&state), keyboard(umbra_keyboard::device::plugged()), controller()],
+                statuses: [
+                    mouse(&state),
+                    present(umbra_keyboard::device::plugged()),
+                    present(umbra_controller::plugged()),
+                ],
                 mouse: setup(&state),
             };
             let awake = now.statuses[0].light == Light::On;

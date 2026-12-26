@@ -36,8 +36,10 @@ pub enum Access {
     ReadWrite,
 }
 
-fn is_this_device(path: &[u16], tag: &str) -> bool {
-    String::from_utf16_lossy(path).to_lowercase().contains(tag)
+/// The path names the device one way on USB and another on Bluetooth.
+fn is_this_device(path: &str, vid: u16, pid: u16) -> bool {
+    let path = path.to_lowercase();
+    path.contains(&format!("vid_{vid:04x}&pid_{pid:04x}")) || path.contains(&format!("_vid&0002{vid:04x}_pid&{pid:04x}"))
 }
 
 /// Device paths of every present HID interface (NUL-terminated UTF-16).
@@ -102,10 +104,9 @@ pub fn open(path: &[u16], access: Access) -> Option<Handle> {
 
 /// Interfaces of one device, with usage page and report sizes.
 pub fn describe(vid: u16, pid: u16) -> Vec<Interface> {
-    let tag = format!("vid_{vid:04x}&pid_{pid:04x}");
     let mut out = Vec::new();
     for path in paths() {
-        if !is_this_device(&path, &tag) {
+        if !is_this_device(&String::from_utf16_lossy(&path), vid, pid) {
             continue;
         }
         let Some(handle) = open(&path, Access::Query) else { continue };
@@ -171,6 +172,19 @@ pub fn set_feature(handle: &Handle, data: &[u8]) -> bool {
     unsafe { HidD_SetFeature(handle.0, data.as_ptr().cast(), data.len() as u32) != 0 }
 }
 
+/// `data` starts with the number of the report, and comes back filled in.
+pub fn get_feature(handle: &Handle, data: &mut [u8]) -> bool {
+    unsafe { HidD_GetFeature(handle.0, data.as_mut_ptr().cast(), data.len() as u32) != 0 }
+}
+
+/// The serial number. On Bluetooth it is the address of the device.
+pub fn serial(handle: &Handle) -> Option<String> {
+    let mut text = [0u16; 127];
+    let ok = unsafe { HidD_GetSerialNumberString(handle.0, text.as_mut_ptr().cast(), size_of_val(&text) as u32) != 0 };
+    let end = text.iter().position(|&c| c == 0).unwrap_or(text.len());
+    ok.then(|| String::from_utf16_lossy(&text[..end]))
+}
+
 pub fn write(handle: &Handle, data: &[u8]) -> bool {
     let mut written = 0u32;
     unsafe { WriteFile(handle.0, data.as_ptr(), data.len() as u32, &mut written, null_mut()) != 0 }
@@ -185,4 +199,17 @@ pub fn read(handle: &Handle, length: usize) -> Option<Vec<u8>> {
     }
     buffer.truncate(count as usize);
     Some(buffer)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_this_device;
+
+    #[test]
+    fn a_device_is_known_on_usb_and_on_bluetooth() {
+        let usb = r"\\?\HID#VID_054C&PID_09CC&MI_03#7&1";
+        let bluetooth = r"\\?\HID#{00001124-0000-1000-8000-00805f9b34fb}_VID&0002054c_PID&09cc#8&1";
+        assert!(is_this_device(usb, 0x054C, 0x09CC) && is_this_device(bluetooth, 0x054C, 0x09CC));
+        assert!(!is_this_device(bluetooth, 0x054C, 0x05C4) && !is_this_device(usb, 0x1D57, 0xFA60));
+    }
 }
