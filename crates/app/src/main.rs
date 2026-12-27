@@ -12,6 +12,7 @@ mod mouse;
 mod names;
 mod shadow;
 mod stage;
+mod steps;
 mod theme;
 mod ui;
 #[cfg(test)]
@@ -252,14 +253,19 @@ struct App {
 }
 
 impl App {
+    fn send(&mut self) {
+        if let (Some(umbra), Some(order)) = (&mut self.umbra, &self.order) {
+            umbra.state.orders().into_iter().for_each(order);
+        }
+    }
+
     fn finish(&mut self, el: &ActiveEventLoop, result: Result<After, Box<dyn Error>>) {
         let Some(umbra) = &mut self.umbra else { return };
         if let Ok(After::Close) = result {
-            umbra.state.leave();
+            umbra.state.end();
         }
-        if let Some(order) = &self.order {
-            umbra.state.orders().into_iter().for_each(order);
-        }
+        self.send();
+        let Some(umbra) = &mut self.umbra else { return };
         let measuring = umbra.state.meter().is_some();
         if measuring != self.measuring {
             self.measuring = measuring;
@@ -340,6 +346,8 @@ impl ApplicationHandler<Event> for App {
             return el.exit();
         }
         umbra.window.request_redraw();
+        // Minimized, there is no picture to wait for.
+        self.send();
     }
 
     fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, event: WindowEvent) {

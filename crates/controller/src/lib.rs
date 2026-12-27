@@ -123,6 +123,14 @@ struct Shake {
     time: u64,
 }
 
+const LIGHT: &str = "controller.json";
+const MAP: &str = "controller-buttons.json";
+
+/// What the buttons do, without touching the controller.
+pub fn saved_map() -> Map {
+    saved(&data_dir().join(MAP))
+}
+
 /// Who is looking, and whether the window is in front.
 #[derive(Deserialize)]
 struct Watch {
@@ -183,11 +191,11 @@ fn listen(session: &Mutex<Session>, notify: &OnceLock<Notify>, reader: Handle, w
 
 impl Panel {
     pub fn new() -> Self {
-        Self::saved_in(data_dir().join("controller.json"))
+        Self::saved_in(data_dir().join(LIGHT))
     }
 
     fn saved_in(file: PathBuf) -> Self {
-        let map_file = file.with_file_name("controller-buttons.json");
+        let map_file = file.with_file_name(MAP);
         let mut session = Session {
             map: Arc::new(saved(&map_file)),
             ..Default::default()
@@ -202,7 +210,8 @@ impl Panel {
         }
     }
 
-    pub fn map(&self) -> Arc<Map> {
+    #[cfg(test)]
+    fn map(&self) -> Arc<Map> {
         self.session.lock().unwrap().map.clone()
     }
 

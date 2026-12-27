@@ -6,8 +6,9 @@ use egui::{Align2, Color32, CornerRadius, Id, Painter, Rect, Sense, Stroke, Stro
 use crate::controller;
 use crate::devices::{Answer, Light, News, Order, Status};
 use crate::keyboard;
-use crate::mouse::{self, edit::Listen, edit::Press};
+use crate::mouse;
 use crate::stage::Picture;
+use crate::steps::{Listen, Press};
 use crate::theme::*;
 use crate::widgets::hover;
 
@@ -49,7 +50,7 @@ pub const DEVICES: [Device; 3] = [
         kind: "Controle",
         name: "Controle de PS4",
         icon: "\u{E7FC}",
-        sections: &[("Teste", "\u{E9D9}"), ("Luz e vibração", "\u{E706}")],
+        sections: &[("Teste", "\u{E9D9}"), ("Botões", "\u{E7C9}"), ("Luz e vibração", "\u{E706}")],
     },
 ];
 
@@ -93,6 +94,7 @@ impl State {
 
     pub fn learn(&mut self, news: News) {
         self.keyboard.follow(news.statuses[KEYBOARD].light != Light::Off);
+        self.controller.follow(news.statuses[CONTROLLER].light != Light::Off);
         self.news = news;
         self.news.statuses[CONTROLLER].battery = self.controller.battery();
     }
@@ -101,6 +103,12 @@ impl State {
     pub fn hands(&mut self, said: controller::link::Said) {
         self.controller.hear(said);
         self.news.statuses[CONTROLLER].battery = self.controller.battery();
+    }
+
+    /// The program closes.
+    pub fn end(&mut self) {
+        self.keyboard.rest();
+        self.controller.end();
     }
 
     /// The window goes away.
@@ -123,13 +131,15 @@ impl State {
 
     /// The keyboard is being recorded, so its keys do nothing on the screen.
     pub fn listening(&self) -> bool {
-        self.mouse.edit.listen != Listen::Off || self.keyboard.listening()
+        self.mouse.edit.listen != Listen::Off || self.keyboard.listening() || self.controller.listening()
     }
 
     pub fn hear(&mut self, key: u8, down: bool) {
         let at = Instant::now();
         if self.keyboard.listening() {
             self.keyboard.hear(key, down, at);
+        } else if self.controller.listening() {
+            self.controller.press(key, down, at);
         } else {
             self.mouse.edit.keys.push(Press { key, down, at });
         }
@@ -144,6 +154,7 @@ impl State {
     pub fn quiet(&mut self) {
         self.mouse.edit.quiet();
         self.keyboard.quiet();
+        self.controller.quiet();
     }
 
     /// Where each message of the mouse is counted, while someone wants to know.
@@ -198,6 +209,7 @@ pub fn draw(ui: &mut Ui, state: &mut State, maximized: bool) -> After {
             let plugged = state.news.statuses[CONTROLLER].light != Light::Off;
             let picture = state.controller.draw(ui, sheet, state.section, plugged, state.accent);
             state.picture = Some(picture);
+            state.controller.ask(ui, sheet, inside);
         }
     }
     dots(ui, window)

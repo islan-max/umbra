@@ -37,14 +37,13 @@ impl Test {
     }
 
     fn buttons(&mut self, ms: u64, buttons: u32) -> Vec<Act> {
-        self.after(ms, Input { buttons, ..rest() })
-    }
-}
-
-fn rest() -> Input {
-    Input {
-        sticks: [[128; 2]; 2],
-        ..Default::default()
+        self.after(
+            ms,
+            Input {
+                buttons,
+                ..Default::default()
+            },
+        )
     }
 }
 
@@ -159,7 +158,7 @@ fn a_stick_moves_the_pointer_and_presses_arrows() {
         (STICKS[0], When::Always, Action::Pointer { speed: 50 }),
         (STICKS[1], When::Always, Action::Arrows),
     ]);
-    test.after(5, rest());
+    test.after(5, Input::default());
     let sticks = |left, right| Input {
         sticks: [left, right],
         ..Default::default()
@@ -181,14 +180,17 @@ fn a_stick_moves_the_pointer_and_presses_arrows() {
 #[test]
 fn the_touchpad_moves_with_one_finger_and_scrolls_with_two() {
     let mut test = Test::new(&[(TOUCH, When::Always, Action::Pointer { speed: 50 })]);
-    let fingers = |fingers| Input { fingers, ..rest() };
-    test.after(5, rest());
+    let fingers = |fingers| Input {
+        fingers,
+        ..Default::default()
+    };
+    test.after(5, Input::default());
     assert!(test.after(5, fingers([Some([500, 500]), None])).is_empty());
     assert_eq!(test.after(5, fingers([Some([510, 490]), None])), [Act::Move(8, -8)]);
     assert!(test.after(5, fingers([Some([510, 490]), Some([900, 490])])).is_empty());
     let both = [Some([510, 620]), Some([900, 620])];
     assert_eq!(test.after(5, fingers(both)), [Act::Wheel(120)]);
-    test.after(5, rest());
+    test.after(5, Input::default());
     assert!(test.after(5, fingers([Some([100, 100]), None])).is_empty()); // a new touch does not jump
 }
 

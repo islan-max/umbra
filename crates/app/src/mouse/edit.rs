@@ -1,15 +1,13 @@
 //! What is being changed, until it is sent to the mouse.
-use std::time::Instant;
-
 use egui::{Align2, CornerRadius, Rect, Ui, pos2, vec2};
 use serde_json::{Value, json};
 
-use super::macros::Recorder;
+use super::macros::macro_of;
 use super::sensor::Meter;
 use super::settings::{Button, Macro, Settings};
 use crate::devices::{Answer, Device, EXPORT, IMPORT, Light, News, Order};
 use crate::dialog::{self, Notice, Question};
-use crate::names;
+use crate::steps::{Holding, Listen, Press, Recorder};
 use crate::theme::*;
 use crate::widgets::{Kind, button_in};
 
@@ -20,21 +18,6 @@ pub enum Group {
     /// One of `names::GROUPS`.
     Functions(usize),
     Macros,
-}
-
-/// Where the keys the person presses go, instead of moving through the screen.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub enum Listen {
-    #[default]
-    Off,
-    Combination,
-    Macro,
-}
-
-pub struct Press {
-    pub key: u8,
-    pub down: bool,
-    pub at: Instant,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -59,8 +42,7 @@ pub struct Edit {
     /// The DPI stage whose color is being chosen.
     pub coloring: Option<usize>,
     pub listen: Listen,
-    /// Ctrl, Shift, Alt and Win while a combination is being pressed.
-    held: u8,
+    held: Holding,
     pub recorder: Recorder,
     pub meter: Meter,
     pub question: Option<Question<Then>>,
@@ -112,13 +94,12 @@ impl Edit {
 
     pub fn quiet(&mut self) {
         self.listen = Listen::Off;
-        self.held = 0;
+        self.held = Holding::default();
         self.keys.clear();
     }
 
     pub fn macro_on_screen(&mut self) -> Option<&mut Macro> {
-        let chosen = self.chosen.as_ref()?;
-        self.draft.macros.iter_mut().find(|one| one.id == *chosen)
+        macro_of(&self.chosen, &mut self.draft.macros)
     }
 
     pub fn unsaved(&self, news: &News) -> bool {
@@ -130,14 +111,12 @@ impl Edit {
         for press in std::mem::take(&mut self.keys) {
             match (self.listen, selected) {
                 (Listen::Macro, _) => self.record(press),
-                (Listen::Combination, _) if names::HOLDERS.contains(&press.key) => {
-                    let bit = 1 << ((press.key - names::HOLDERS.start) % 4);
-                    self.held = if press.down { self.held | bit } else { self.held & !bit };
-                }
-                (Listen::Combination, Some(button)) if press.down => {
-                    self.draft.buttons[button] = Button::keys(self.held, press.key);
-                    self.quiet();
-                    return;
+                (Listen::Combination, Some(button)) => {
+                    if let Some((mods, key)) = self.held.hear(&press) {
+                        self.draft.buttons[button] = Button::keys(mods, key);
+                        self.quiet();
+                        return;
+                    }
                 }
                 _ => {}
             }

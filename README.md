@@ -8,9 +8,9 @@ Um só lugar para configurar os periféricos no Windows, sem os programas de cad
 | --- | --- |
 | Mouse Attack Shark V6 | botões, DPI, macros, perfis, energia |
 | Teclado Pichau VirgoPro | teclas, sensibilidade, teclas avançadas, macros, luzes, backups |
-| Controle de PS4 e compatíveis, pelo Bluetooth | teste ao vivo, touchpad, luz, vibração, bateria |
+| Controle de PS4 e compatíveis, pelo Bluetooth | teste ao vivo, botões que viram tecla, mouse, atalho ou macro no PC, touchpad, luz, vibração, bateria |
 
-Um único executável de cerca de 10 MB, escrito em Rust, com os três aparelhos em 3D.
+Um único executável de cerca de 12 MB, escrito em Rust, com os três aparelhos em 3D.
 A tela é desenhada direto na placa de vídeo, sem navegador: até 25 MB de RAM e 85 MB de vídeo, com a janela maximizada.
 
 ## Usar
@@ -21,6 +21,9 @@ cargo build --release
 
 O programa fica em `target\release\umbra.exe`. Perfis e backups ficam na pasta `data`, só no seu computador:
 ao lado do executável, ou em outro lugar apontado pela variável `UMBRA_DATA`.
+
+As funções dos botões do controle valem enquanto o Umbra está aberto, mesmo minimizado. O jogo continua recebendo o botão
+original; por isso cada função pode valer só com o botão do meio apertado.
 
 ## Desenvolvimento
 
