@@ -901,6 +901,30 @@ mod tests {
     }
 
     #[test]
+    fn a_function_chosen_with_clicks_is_saved() {
+        let egui = egui::Context::default();
+        fonts(&egui).unwrap();
+        let mut state = State::new();
+        style(&egui, state.accent);
+        state.news.statuses[CONTROLLER].light = Light::On;
+        click(&egui, &mut state, pos2(1080.0, 228.0));
+        click(&egui, &mut state, pos2(1080.0, 306.0));
+        assert_eq!((state.device, state.section), (Some(CONTROLLER), 1));
+        state.orders();
+        // "R1", "Mídia e volume" and "Volume mais".
+        for at in [pos2(608.0, 206.0), pos2(760.0, 366.0), pos2(760.0, 248.0)] {
+            click(&egui, &mut state, at);
+        }
+        let orders = state.orders();
+        let maps: Vec<_> = orders.iter().filter(|order| order.path == controller::link::MAP).collect();
+        assert_eq!(maps.len(), 1);
+        let r1 = json!({ "when": "held", "action": { "kind": "ready", "id": "volume_up" } });
+        assert_eq!(maps[0].body, json!({ "spots": { "r1": r1 }, "macros": [] }));
+        // The controller understands what the screen says.
+        serde_json::from_value::<umbra_controller::map::Map>(maps[0].body.clone()).unwrap();
+    }
+
+    #[test]
     fn every_section_of_the_keyboard_draws_in_the_smallest_window() {
         let (egui, mut state) = keyboard_page(0);
         for row in 0..6 {
