@@ -364,6 +364,42 @@ mod tests {
     }
 
     #[test]
+    fn the_earbuds_come_out_of_an_open_case() {
+        let model = Model::new(include_bytes!("../../app/models/earbuds.glb")).unwrap();
+        let corners = |name: &str| model.corners(model.part(name).expect(name));
+        // The name of every part begins with what it moves with
+        for name in [
+            "case",
+            "case_tray",
+            "case_wells",
+            "case_logo",
+            "led",
+            "lid",
+            "lid_rim",
+            "lid_inner",
+            "lid_wall",
+            "lid_domes",
+        ] {
+            corners(name);
+        }
+        let hinge = model.point("hinge").unwrap();
+        for (side, sign) in [("left", -1.0), ("right", 1.0)] {
+            for name in ["", "_tip", "_dark", "_metal", "_mesh", "_vent"] {
+                let [low, high] = corners(&format!("{side}{name}"));
+                assert!(low[0] * sign > 0.0 && high[0] * sign > 0.0, "{side}{name}"); // Each one on its side
+                assert!(low[1] > hinge[1], "{side}{name}"); // Above the case
+            }
+            let [low, high] = corners(side);
+            let home = model.point(&format!("{side}_home")).unwrap();
+            let middle: Vec3 = std::array::from_fn(|k| (low[k] + high[k]) / 2.0);
+            assert!((middle[0] - home[0]).abs() < 0.01 && (middle[2] - home[2]).abs() < 0.01, "{side}"); // They go straight down
+            assert!((middle[1] - home[1] - 2.81).abs() < 0.01, "{side}: {middle:?} {home:?}");
+        }
+        assert!(corners("lid")[0][2] < corners("case")[0][2]); // Open, behind the case
+        assert!((model.middle - 3.38).abs() < 0.03, "{}", model.middle);
+    }
+
+    #[test]
     fn other_files_are_refused() {
         assert!(Model::new(b"").is_none());
         assert!(Model::new(&[0; 64]).is_none());
