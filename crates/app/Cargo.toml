@@ -13,6 +13,7 @@ umbra-hid.workspace = true
 umbra-mouse.workspace = true
 umbra-keyboard.workspace = true
 umbra-controller.workspace = true
+umbra-headphones.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 egui = { version = "0.35", default-features = false }
