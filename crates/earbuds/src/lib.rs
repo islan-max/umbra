@@ -1,49 +1,39 @@
 //! Kaidi KNC-4226 earbuds. They offer no settings: everything here comes from Windows, and nothing is sent to them.
-mod radio;
-
-use std::sync::Mutex;
+mod watch;
 
 use serde::Serialize;
 use serde_json::json;
 use umbra_core::{Module, Notify, Reply};
 
-use radio::Watch;
+use watch::Watch;
 
-/// How they introduce themselves over Bluetooth.
+/// How they introduce themselves over Bluetooth. Windows names each of their services after it.
 const NAME: &str = "KNC4226";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
 pub struct State {
-    /// This computer already met them.
-    pub paired: bool,
     pub connected: bool,
+    /// In percent. They tell it to Windows in tens.
+    pub battery: Option<u8>,
 }
 
-/// Several can have the same name, such as an old pairing: the connected one counts.
-fn state(known: impl Iterator<Item = (String, bool)>) -> State {
-    known
-        .filter(|(name, _)| name == NAME)
-        .fold(State::default(), |state, (_, connected)| State {
-            paired: true,
-            connected: state.connected || connected,
-        })
-}
-
-#[derive(Default)]
 pub struct Panel {
-    watch: Mutex<Option<Watch>>,
+    watch: Watch,
 }
 
 impl Panel {
     pub fn new() -> Self {
-        Self::default()
+        Self { watch: Watch::new(NAME) }
     }
 
     pub fn state(&self) -> State {
-        if let Some(watch) = &mut *self.watch.lock().unwrap() {
-            watch.listen();
-        }
-        state(radio::known().into_iter())
+        self.watch.state()
+    }
+}
+
+impl Default for Panel {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -56,27 +46,13 @@ impl Module for Panel {
     }
 
     fn on_change(&self, notify: Notify) {
-        *self.watch.lock().unwrap() = Some(Watch::new(notify));
+        self.watch.on_change(notify);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn known(list: &[(&str, bool)]) -> State {
-        state(list.iter().map(|(name, connected)| (name.to_string(), *connected)))
-    }
-
-    #[test]
-    fn only_these_earbuds_count() {
-        let (paired, connected) = (true, true);
-        assert_eq!(known(&[]), State::default());
-        assert_eq!(known(&[("HAVIT LIFE NC02H", true)]), State::default());
-        let away = known(&[("HAVIT LIFE NC02H", true), (NAME, false)]);
-        assert_eq!(away, State { paired, connected: false });
-        assert_eq!(known(&[(NAME, true), (NAME, false)]), State { paired, connected });
-    }
 
     #[test]
     fn there_is_nothing_to_change() {
