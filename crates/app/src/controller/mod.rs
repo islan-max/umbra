@@ -70,6 +70,8 @@ pub struct Page {
     closing: usize,
     /// How many times the functions are still being saved.
     saving: usize,
+    /// The last time did not work: tries again when the page or the program closes.
+    unsaved: bool,
     failed: Option<String>,
     /// The person turned it off here.
     off: bool,
@@ -99,6 +101,7 @@ impl Default for Page {
             ended: false,
             closing: 0,
             saving: 0,
+            unsaved: false,
             failed: None,
             off: false,
             react: true,
@@ -129,6 +132,9 @@ impl Page {
     /// Nobody is looking: the controller goes back to the others, unless its buttons have functions.
     pub fn rest(&mut self) {
         self.editor.rest();
+        if std::mem::take(&mut self.unsaved) {
+            self.editor.lost();
+        }
         self.keep();
         self.watch(false, false);
         if self.opened && !self.ended && self.failed.is_none() && !self.editor.map.spots.is_empty() {
@@ -182,6 +188,7 @@ impl Page {
             Said::Done(link::OPEN, Err(error)) if self.opened => self.failed = Some(error),
             Said::Done(link::MAP, result) => {
                 self.saving = self.saving.saturating_sub(1);
+                self.unsaved = result.is_err();
                 if let Err(error) = result {
                     self.notice.say(error, false);
                 }
@@ -561,6 +568,15 @@ mod tests {
         page.editor.map.set(5, None);
         page.end();
         assert_eq!((paths(&mut page), page.busy()), (vec![link::MAP], true));
+
+        page.hear(Said::Done(link::MAP, Err("disco cheio".into())));
+        frame(&mut page, FUNCTIONS, false, true);
+        assert!(paths(&mut page).is_empty()); // not in a loop
+        page.end();
+        assert_eq!((paths(&mut page), page.busy()), (vec![link::MAP], true));
+        page.hear(Said::Done(link::MAP, Ok(())));
+        page.end();
+        assert!(paths(&mut page).is_empty());
     }
 
     #[test]

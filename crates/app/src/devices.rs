@@ -10,6 +10,7 @@ use umbra_core::Module;
 use crate::Event;
 use crate::controller;
 use crate::files;
+use crate::headphones;
 use crate::keyboard::link;
 use crate::mouse::settings::Settings;
 
@@ -29,7 +30,7 @@ pub struct Status {
 }
 
 /// One for each of `ui::DEVICES`, in the same order.
-pub type Statuses = [Status; 3];
+pub type Statuses = [Status; 5];
 
 /// What is saved about the mouse.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -55,6 +56,7 @@ pub enum Device {
     Mouse,
     Keyboard,
     Controller,
+    Headphones,
 }
 
 /// Something to do away from the screen, in the words of `Module::handle`.
@@ -120,6 +122,13 @@ fn present(plugged: bool) -> Status {
     }
 }
 
+fn ears(state: umbra_earbuds::State) -> Status {
+    Status {
+        battery: state.battery,
+        ..present(state.connected)
+    }
+}
+
 fn post(panel: &dyn Module, path: &str, body: &Value) -> Result<Value, String> {
     let reply = panel.handle("POST", path, body.to_string().as_bytes());
     match reply.status {
@@ -165,14 +174,25 @@ pub fn start(tell: impl Fn(Event) + Clone + Send + 'static) -> impl Fn(Order) + 
     let (controller_box, controller_orders) = channel();
     let controller_tell = tell.clone();
     spawn(move || controller::link::serve(controller_orders, controller_tell));
+    let (headphones_box, headphones_orders) = channel();
+    let headphones_tell = tell.clone();
+    spawn(move || headphones::link::serve(headphones_orders, headphones_tell));
     spawn(move || {
         let panel = Arc::new(umbra_mouse::Panel::new());
         let (bell, watcher) = (post_box.clone(), post_box.clone());
+        let (radio, pods) = (post_box.clone(), post_box.clone());
         panel.on_change(Box::new(move || {
             let _ = bell.send(Mail::Look);
         }));
         let _watch = umbra_hid::watch(Box::new(move || {
             let _ = watcher.send(Mail::Look);
+        }));
+        let mut bluetooth = umbra_headphones::radio::Watch::new(Box::new(move || {
+            let _ = radio.send(Mail::Look);
+        }));
+        let earbuds = umbra_earbuds::Panel::new();
+        earbuds.on_change(Box::new(move || {
+            let _ = pods.send(Mail::Look);
         }));
         // Writing to the mouse takes seconds, and the battery still has to be shown: the orders have a thread
         // of their own, and are done in the order they came.
@@ -197,6 +217,8 @@ pub fn start(tell: impl Fn(Event) + Clone + Send + 'static) -> impl Fn(Order) + 
                     mouse(&state),
                     present(umbra_keyboard::device::plugged()),
                     present(umbra_controller::plugged()),
+                    present(bluetooth.plugged()),
+                    ears(earbuds.state()),
                 ],
                 mouse: setup(&state),
             };
@@ -233,6 +255,9 @@ pub fn start(tell: impl Fn(Event) + Clone + Send + 'static) -> impl Fn(Order) + 
         Device::Controller => {
             let _ = controller_box.send(order);
         }
+        Device::Headphones => {
+            let _ = headphones_box.send(order);
+        }
     }
 }
 
@@ -250,6 +275,15 @@ mod tests {
         assert!(setup.black && setup.original && setup.applied.is_none());
         assert_eq!((setup.profiles.len(), setup.active), (2, 1));
         assert_eq!(setup.saved.unwrap().polling, 500);
+    }
+
+    #[test]
+    fn earbuds_bring_their_battery() {
+        let state = |connected, battery| ears(umbra_earbuds::State { connected, battery });
+        let on = state(true, Some(60));
+        assert_eq!((on.light, on.text, on.battery), (Light::On, "Conectado", Some(60)));
+        let away = state(false, None);
+        assert_eq!((away.light, away.text, away.battery), (Light::Off, "Desconectado", None));
     }
 
     #[test]

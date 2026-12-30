@@ -74,7 +74,7 @@ const READY: [(&str, &[Ready]); 3] = [
 pub struct Editor {
     pub map: Map,
     /// What was already sent to be saved.
-    kept: Map,
+    kept: Option<Map>,
     pub spot: usize,
     /// For the next function of a button that has none.
     when: When,
@@ -91,7 +91,7 @@ impl Default for Editor {
     fn default() -> Self {
         Self {
             map: Map::default(),
-            kept: Map::default(),
+            kept: Some(Map::default()),
             spot: SHARE,
             when: When::default(),
             group: None,
@@ -139,7 +139,12 @@ fn name(spot: usize) -> &'static str {
 
 impl Editor {
     pub fn load(&mut self, map: Map) {
-        (self.map, self.kept) = (map.clone(), map);
+        (self.map, self.kept) = (map.clone(), Some(map));
+    }
+
+    /// It was not saved, so it has to go again.
+    pub fn lost(&mut self) {
+        self.kept = None;
     }
 
     pub fn quiet(&mut self) {
@@ -168,10 +173,10 @@ impl Editor {
 
     /// What has to be saved now, if there is something.
     pub fn changed(&mut self) -> Option<&Map> {
-        if self.map == self.kept {
+        if self.kept.as_ref() == Some(&self.map) {
             return None;
         }
-        self.kept = self.map.clone();
+        self.kept = Some(self.map.clone());
         Some(&self.map)
     }
 

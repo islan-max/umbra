@@ -168,6 +168,17 @@ impl Model {
         self.parts.iter().position(|part| part.name == name)
     }
 
+    /// Every part with a name that begins like this.
+    pub fn parts(&self, start: &str) -> impl Iterator<Item = usize> {
+        let named = self.parts.iter().enumerate().filter(move |(_, part)| part.name.starts_with(start));
+        named.map(|(index, _)| index)
+    }
+
+    /// Where the file puts a part.
+    pub fn place(&self, part: usize) -> Vec3 {
+        self.parts[part].place
+    }
+
     /// The smallest and the largest corner of a part.
     pub fn corners(&self, part: usize) -> [Vec3; 2] {
         let start = [[f32::MAX; 3], [f32::MIN; 3]];
@@ -334,6 +345,58 @@ mod tests {
         let place = |name| model.corners(model.part(name).unwrap())[0];
         assert!(place("button_y")[2] < place("button_a")[2]); // Y is farther from the hands
         assert!(place("button_x")[0] < place("button_b")[0]);
+    }
+
+    #[test]
+    fn the_headphones_have_a_part_for_each_side_and_control() {
+        let model = Model::new(include_bytes!("../../app/models/headphones.glb")).unwrap();
+        for name in ["core", "cover", "pad", "anc", "volume", "symbols", "sides", "foil0", "foil7"] {
+            assert!(model.part(name).is_some(), "{name}");
+        }
+        for name in ["arm", "fork", "shell", "face", "ring", "cushion", "cloth"] {
+            let [left, right] = ["left", "right"].map(|side| {
+                let [low, high] = model.corners(model.part(&format!("{name}_{side}")).expect(name));
+                (low[0] + high[0]) / 2.0
+            });
+            assert!(left < -2.0 && right > 2.0, "{name}: {left} {right}"); // Seen as worn, from behind
+        }
+        assert!((model.middle - 9.88).abs() < 0.03, "{}", model.middle);
+    }
+
+    #[test]
+    fn the_earbuds_come_out_of_an_open_case() {
+        let model = Model::new(include_bytes!("../../app/models/earbuds.glb")).unwrap();
+        let corners = |name: &str| model.corners(model.part(name).expect(name));
+        // The name of every part begins with what it moves with
+        for name in [
+            "case",
+            "case_tray",
+            "case_wells",
+            "case_logo",
+            "led",
+            "lid",
+            "lid_rim",
+            "lid_inner",
+            "lid_wall",
+            "lid_domes",
+        ] {
+            corners(name);
+        }
+        let hinge = model.point("hinge").unwrap();
+        for (side, sign) in [("left", -1.0), ("right", 1.0)] {
+            for name in ["", "_tip", "_dark", "_metal", "_mesh", "_vent"] {
+                let [low, high] = corners(&format!("{side}{name}"));
+                assert!(low[0] * sign > 0.0 && high[0] * sign > 0.0, "{side}{name}"); // Each one on its side
+                assert!(low[1] > hinge[1], "{side}{name}"); // Above the case
+            }
+            let [low, high] = corners(side);
+            let home = model.point(&format!("{side}_home")).unwrap();
+            let middle: Vec3 = std::array::from_fn(|k| (low[k] + high[k]) / 2.0);
+            assert!((middle[0] - home[0]).abs() < 0.01 && (middle[2] - home[2]).abs() < 0.01, "{side}"); // They go straight down
+            assert!((middle[1] - home[1] - 2.81).abs() < 0.01, "{side}: {middle:?} {home:?}");
+        }
+        assert!(corners("lid")[0][2] < corners("case")[0][2]); // Open, behind the case
+        assert!((model.middle - 3.38).abs() < 0.03, "{}", model.middle);
     }
 
     #[test]

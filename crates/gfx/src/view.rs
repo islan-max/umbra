@@ -83,6 +83,11 @@ pub struct Camera {
     pub(crate) world: Matrix,
 }
 
+/// Narrow pictures see more, so the model still fits between the labels. Says how much of the usual size is left.
+pub fn narrowed(aspect: f32) -> f32 {
+    (aspect * 1.05).clamp(0.62, 1.0)
+}
+
 impl Camera {
     /// `middle` is the height the model turns around; `aspect`, the width of the picture over its height.
     pub fn new(view: &View, middle: f32, aspect: f32) -> Self {
@@ -90,8 +95,7 @@ impl Camera {
         let back = [side * view.azimuth.sin(), up, side * view.azimuth.cos()];
         let target = middle - 0.4;
         let eye = [back[0] * view.distance, target + back[1] * view.distance, back[2] * view.distance];
-        // Narrow pictures see more, so the model still fits between the labels.
-        let zoom = (aspect * 1.05).clamp(0.62, 1.0) / LENS;
+        let zoom = narrowed(aspect) / LENS;
         let (near, far) = ((view.distance - 16.0).max(1.0), view.distance + 30.0);
         let lens = [
             [zoom / aspect, 0.0, 0.0, 0.0],
