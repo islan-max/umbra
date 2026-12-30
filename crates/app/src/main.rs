@@ -8,6 +8,7 @@ mod earbuds;
 mod files;
 mod frame;
 mod gpu;
+mod headphones;
 mod keyboard;
 mod mouse;
 mod names;
@@ -48,6 +49,7 @@ pub enum Event {
     /// How deep the keys are, while that is being tested.
     Depth(Box<keyboard::link::Live>),
     Controller(controller::link::Said),
+    Headphones(headphones::link::Said),
     Colors,
 }
 
@@ -326,6 +328,7 @@ impl ApplicationHandler<Event> for App {
             Event::Keyboard(answer) => umbra.state.keyboard.receive(*answer),
             Event::Depth(live) => umbra.state.keyboard.feel(*live),
             Event::Controller(said) => umbra.state.hands(said),
+            Event::Headphones(said) => umbra.state.ears(said),
             Event::Colors => {
                 let accent = theme::accent();
                 if accent == umbra.state.accent {
