@@ -9,8 +9,9 @@ Um só lugar para configurar os periféricos no Windows, sem os programas de cad
 | Mouse Attack Shark V6 | botões, DPI, macros, perfis, energia |
 | Teclado Pichau VirgoPro | teclas, sensibilidade, teclas avançadas, macros, luzes, backups |
 | Controle de PS4 e compatíveis, pelo Bluetooth | teste ao vivo, touchpad, luz, vibração, bateria |
+| Fone intra-auricular Kaidi KNC-4226 | conexão e bateria |
 
-Um único executável de cerca de 10 MB, escrito em Rust, com os três aparelhos em 3D.
+Um único executável de cerca de 13 MB, escrito em Rust, com os quatro aparelhos em 3D.
 A tela é desenhada direto na placa de vídeo, sem navegador: até 25 MB de RAM e 85 MB de vídeo, com a janela maximizada.
 
 ## Usar
