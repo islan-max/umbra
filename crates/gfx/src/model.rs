@@ -337,6 +337,22 @@ mod tests {
     }
 
     #[test]
+    fn the_headphones_have_a_part_for_each_side_and_control() {
+        let model = Model::new(include_bytes!("../../app/models/headphones.glb")).unwrap();
+        for name in ["core", "cover", "pad", "anc", "volume", "symbols", "sides", "foil0", "foil7"] {
+            assert!(model.part(name).is_some(), "{name}");
+        }
+        for name in ["arm", "fork", "shell", "face", "ring", "cushion", "cloth"] {
+            let [left, right] = ["left", "right"].map(|side| {
+                let [low, high] = model.corners(model.part(&format!("{name}_{side}")).expect(name));
+                (low[0] + high[0]) / 2.0
+            });
+            assert!(left < -2.0 && right > 2.0, "{name}: {left} {right}"); // Seen as worn, from behind
+        }
+        assert!((model.middle - 9.88).abs() < 0.03, "{}", model.middle);
+    }
+
+    #[test]
     fn other_files_are_refused() {
         assert!(Model::new(b"").is_none());
         assert!(Model::new(&[0; 64]).is_none());
