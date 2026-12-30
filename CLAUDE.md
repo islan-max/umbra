@@ -52,6 +52,13 @@ Consumo de memória é critério do projeto. O teto, com todos os aparelhos, é 
 - **Conferir se a rodada vale:** ninguém mexeu no PC e a janela continuou aberta.
 - **Vazamento é o que não para de crescer.** Abrir e fechar muitas vezes e esperar um pouco no fim.
 
+## Antes de dizer que está pronto
+- **Usar de verdade cada botão da tela mudada**, e os vizinhos que a mudança pode ter quebrado.
+- **Testar nas duas telas:** a do notebook e a de 27 polegadas, cada uma com a sua escala.
+- **Conectar e desconectar o aparelho com o app aberto**, e olhar a tela nos dois estados.
+- **O modelo 3D aprovado é o que entra no app:** o mesmo arquivo, na mesma cena e com a mesma luz.
+- **3D fluido é parte da função.** Girar o modelo e medir os quadros antes de mostrar.
+
 ## Dizer só o que foi conferido
 - **Separar "vi funcionando no aparelho" de "o teste passou" e de "deve funcionar".** Função de mouse ou teclado só está pronta depois de testada no aparelho real.
 - **Antes de dizer que algo falta, sumiu ou quebrou, olhar todas as fontes** e ler uma segunda vez.
