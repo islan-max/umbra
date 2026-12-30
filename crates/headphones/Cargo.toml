@@ -1,0 +1,21 @@
+[package]
+name = "umbra-headphones"
+description = "Fones Havit com chip Jieli, pelo Bluetooth"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+umbra-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dependencies.windows-sys]
+workspace = true
+features = [
+    "Win32_Devices_Bluetooth",
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Foundation",
+    "Win32_Networking_WinSock",
+]

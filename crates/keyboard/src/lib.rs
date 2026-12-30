@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
-use umbra_core::{Module, Reply, data_dir};
+use umbra_core::{Module, Notify, Reply, data_dir};
 
 use codec::{Action, Item, Macro};
 use controller::Controller;
@@ -112,6 +112,10 @@ impl Panel {
 }
 
 impl Module for Panel {
+    fn on_change(&self, notify: Notify) {
+        self.controller.on_live(notify);
+    }
+
     fn handle(&self, method: &str, path: &str, body: &[u8]) -> Reply {
         let result = match (method, path) {
             ("GET", "api/state") => self.controller.state(),
@@ -128,13 +132,5 @@ impl Module for Panel {
             Err(Error::Device(message)) => Reply::error(503, message),
             Err(Error::Invalid(message)) => Reply::error(400, message),
         }
-    }
-
-    fn tick(&self) {
-        self.controller.stop_live_if_abandoned(5);
-    }
-
-    fn stop(&self) {
-        self.controller.stop_live_if_abandoned(0);
     }
 }

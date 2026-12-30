@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use crate::protocol::{BUTTON_DEFAULTS, snap_dpi};
+use crate::protocol::{BUTTON_DEFAULTS, BUTTON_NUMBERS, snap_dpi};
 
 const PROGRAM: &str = r"C:\Program Files (x86)\Attack Shark Software";
 const BLOCK: usize = 0x18CA4; // one profile inside pro.data, after a 4-byte header
@@ -91,9 +91,10 @@ fn parse_profile(p: &[u8]) -> Value {
 
     let mut buttons: Vec<Value> = BUTTON_DEFAULTS
         .iter()
-        .enumerate()
-        .map(|(i, default)| {
-            let entry = &p[0x9A4 + i * 0x1020..0x9A4 + i * 0x1020 + 8];
+        .zip(BUTTON_NUMBERS)
+        .map(|(default, number)| {
+            let at = 0x9A4 + (number as usize - 1) * 0x1020;
+            let entry = &p[at..at + 8];
             if entry[1] == 0x10 && (entry[3] != 0 || entry[7] != 0) {
                 json!({ "action": "key", "key": entry[3], "mods": entry[7] & 0x0F })
             } else {
@@ -121,7 +122,7 @@ fn parse_profile(p: &[u8]) -> Value {
 
 /// The profile in use by the original program, or `None` if it can't be read.
 pub fn read_settings() -> Option<Value> {
-    parse(&fs::read(Path::new(PROGRAM).join("Data").join("ms_16").join("pro.data")).ok()?)
+    parse(&fs::read(Path::new(PROGRAM).join("Data").join("ms_17").join("pro.data")).ok()?)
 }
 
 fn parse(data: &[u8]) -> Option<Value> {

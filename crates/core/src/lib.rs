@@ -46,15 +46,14 @@ impl Reply {
     }
 }
 
+pub type Notify = Box<dyn Fn() + Send + Sync>;
+
 /// A device the interface can talk to. `path` is relative to the module, e.g. `api/state`.
 pub trait Module: Send + Sync {
     fn handle(&self, method: &str, path: &str, body: &[u8]) -> Reply;
 
-    /// Called about once a second while the window is open.
-    fn tick(&self) {}
-
-    /// Called when the window closes: leave the device in a normal state.
-    fn stop(&self) {}
+    /// `notify` is called whenever the state changes on its own, such as the battery.
+    fn on_change(&self, _notify: Notify) {}
 }
 
 /// Where profiles and backups live: `UMBRA_DATA`, or the `data` folder next to the executable.

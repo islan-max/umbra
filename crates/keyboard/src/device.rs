@@ -188,10 +188,19 @@ fn listen(shared: Arc<Shared>, handle: Handle, length: usize, generation: u64) {
 fn listen_travel(shared: Arc<Shared>, handle: Handle, length: usize, sink: Arc<Mutex<TravelDecoder>>) {
     while let Some(report) = read(&handle, length) {
         if !report.is_empty() {
-            sink.lock().unwrap().feed(&report[1..]);
+            let mut sink = sink.lock().unwrap();
+            sink.feed(&report[1..]);
+            if let Some(bell) = &sink.bell {
+                bell();
+            }
         }
     }
     shared.travel_open.store(false, SeqCst);
+}
+
+/// The keyboard is on the USB. Nothing is sent to it.
+pub fn plugged() -> bool {
+    describe(VID, PID).iter().any(|d| d.usage_page == USAGE_PAGE)
 }
 
 impl Link for Keyboard {
