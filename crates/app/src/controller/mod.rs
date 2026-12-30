@@ -1,4 +1,5 @@
 //! The controller page: the model does what the hands do, with the gauges around it.
+mod buttons;
 mod gauges;
 pub mod link;
 mod parts;
@@ -12,7 +13,7 @@ use serde_json::{Value, json};
 use umbra_controller::State;
 use umbra_controller::protocol::BUTTONS;
 use umbra_controller::show::Light;
-use umbra_gfx::{Model, View};
+use umbra_gfx::{Camera, Model, View};
 
 use crate::devices::{Device, Order};
 use crate::dialog::Notice;
@@ -20,20 +21,23 @@ use crate::stage::{self, Orbit, Picture};
 use crate::theme::*;
 use crate::ui::heading;
 use crate::widgets::{self as w, Kind};
+use buttons::Editor;
 use gauges::Trace;
 use link::Said;
 
 const FILE: &[u8] = include_bytes!("../../models/controller.glb");
 
 const TEST: usize = 0;
-const SECTIONS: [(&str, &str); 2] = [
+const FUNCTIONS: usize = 1;
+const SECTIONS: [(&str, &str); 3] = [
     ("Teste", "Aperta tudo: o que já respondeu fica verde"),
+    ("Botões", "Clica num botão para escolher o que ele faz no PC"),
     ("Luz e vibração", "Muda na hora no controle"),
 ];
-/// From the hands, and from the side of the light.
-const VIEWS: [View; 2] = [view(0.0, 0.62, 34.5), view(2.75, 1.05, 34.0)];
+/// From the hands, from above, and from the side of the light.
+const VIEWS: [View; 3] = [view(0.0, 0.62, 34.5), view(0.0, 0.5, 58.0), view(2.75, 1.05, 34.0)];
 /// The height of what is under the model in each section.
-const BELOW: [f32; 2] = [232.0, 260.0];
+const BELOW: [f32; 3] = [232.0, 0.0, 260.0];
 /// How long a test of the motors lasts, in milliseconds.
 const SHAKE: u32 = 800;
 
@@ -53,10 +57,21 @@ pub struct Page {
     section: usize,
     state: State,
     trace: Trace,
-    /// The controller was asked for, and is only given back when the page closes.
+    editor: Editor,
+    plugged: bool,
+    /// Whether someone is looking at the page, and with the window in front. The controller knows it too.
+    watched: (bool, bool),
+    /// The controller was asked for, and is only given back when the page closes, or when the program does
+    /// if the buttons have functions.
     opened: bool,
+    /// The program is closing.
+    ended: bool,
     /// How many times it is still being given back.
     closing: usize,
+    /// How many times the functions are still being saved.
+    saving: usize,
+    /// The last time did not work: tries again when the page or the program closes.
+    unsaved: bool,
     failed: Option<String>,
     /// The person turned it off here.
     off: bool,
@@ -79,8 +94,14 @@ impl Default for Page {
             section: TEST,
             state: State::default(),
             trace: Trace::default(),
+            editor: Editor::default(),
+            plugged: false,
+            watched: (false, false),
             opened: false,
+            ended: false,
             closing: 0,
+            saving: 0,
+            unsaved: false,
             failed: None,
             off: false,
             react: true,
@@ -103,13 +124,38 @@ impl Page {
         self.state.input.battery.level.filter(|_| self.state.connected)
     }
 
-    /// Its motors have to stop before the program ends.
+    /// Its motors have to stop before the program ends, and nothing can be lost.
     pub fn busy(&self) -> bool {
-        self.closing > 0
+        self.closing + self.saving > 0
     }
 
-    /// Nobody is looking: the controller goes back to the others.
+    /// Nobody is looking: the controller goes back to the others, unless its buttons have functions.
     pub fn rest(&mut self) {
+        self.editor.rest();
+        if std::mem::take(&mut self.unsaved) {
+            self.editor.lost();
+        }
+        self.keep();
+        self.watch(false, false);
+        if self.opened && !self.ended && self.failed.is_none() && !self.editor.map.spots.is_empty() {
+            if self.told.take() == Some(true) {
+                self.order("api/react", json!({ "on": false }));
+            }
+            self.order("api/check", json!({ "on": false }));
+            self.trace = Trace::default();
+            self.draft = None;
+        } else {
+            self.close();
+        }
+    }
+
+    /// The program closes, and the buttons go back to normal.
+    pub fn end(&mut self) {
+        self.ended = true;
+        self.rest();
+    }
+
+    fn close(&mut self) {
         if std::mem::take(&mut self.opened) {
             self.order(link::CLOSE, Value::Null);
             self.closing += 1;
@@ -121,7 +167,15 @@ impl Page {
 
     pub fn hear(&mut self, said: Said) {
         match said {
+            Said::Map(map) => {
+                self.editor.load(map);
+                self.follow(self.plugged);
+            }
+            Said::Program(path) => self.editor.chose(path),
             Said::Live(state) if self.opened => {
+                if self.section == FUNCTIONS && self.watched.0 && self.state.connected {
+                    self.editor.follow(&self.state.input, &state.input);
+                }
                 if self.state.connected && !state.connected && !self.off {
                     self.failed = Some("O controle parou de responder".into());
                 }
@@ -132,6 +186,13 @@ impl Page {
             Said::Done(link::CLOSE, _) => self.closing = self.closing.saturating_sub(1),
             Said::Done(link::OPEN, Ok(())) if self.opened => self.order("api/check", json!({ "on": true })),
             Said::Done(link::OPEN, Err(error)) if self.opened => self.failed = Some(error),
+            Said::Done(link::MAP, result) => {
+                self.saving = self.saving.saturating_sub(1);
+                self.unsaved = result.is_err();
+                if let Err(error) = result {
+                    self.notice.say(error, false);
+                }
+            }
             Said::Done("api/off", Ok(())) => self.notice.say("Controle desligado", true),
             Said::Done(path, Err(error)) => {
                 if path == "api/off" {
@@ -143,16 +204,36 @@ impl Page {
         }
     }
 
-    fn keep_open(&mut self, plugged: bool, focused: bool) {
+    /// The controller comes and goes. With functions in its buttons, it is opened without anybody looking.
+    pub fn follow(&mut self, plugged: bool) {
+        self.plugged = plugged;
         if !plugged {
             if std::mem::take(&mut self.opened) {
                 self.state = State::default();
             }
             (self.failed, self.off) = (None, false);
-        } else if !self.opened {
+        } else if !self.opened && !self.ended && (self.watched.0 || !self.editor.map.spots.is_empty()) {
             (self.opened, self.told) = (true, None);
             self.order(link::OPEN, Value::Null);
         }
+    }
+
+    fn watch(&mut self, seen: bool, front: bool) {
+        let before = std::mem::replace(&mut self.watched, (seen, front));
+        if before == (seen, front) {
+            return;
+        }
+        self.order("api/watch", json!({ "seen": seen, "front": front }));
+        if seen && !before.0 && self.opened {
+            self.order("api/check", json!({ "on": true }));
+        }
+    }
+
+    fn keep_open(&mut self, plugged: bool, focused: bool) {
+        if plugged {
+            self.watch(true, focused);
+        }
+        self.follow(plugged);
         // With another program in front, light and motors are left to it.
         let react = self.react && focused;
         if self.state.connected && self.told != Some(react) {
@@ -166,11 +247,16 @@ impl Page {
         self.keep_open(plugged, ui.input(|input| input.focused));
         if section != self.section {
             self.section = section;
+            self.editor.rest();
             self.orbit.leave(ui.input(|input| input.time));
         }
         let scale = ui.ctx().pixels_per_point();
         let split = sheet.bottom() - BELOW[section];
-        let area = Rect::from_min_max(sheet.min + vec2(EDGE, 64.0), pos2(sheet.right() - EDGE, split)).round_to_pixels(scale);
+        let area = match section {
+            FUNCTIONS => buttons::scene(sheet),
+            _ => Rect::from_min_max(sheet.min + vec2(EDGE, 64.0), pos2(sheet.right() - EDGE, split)),
+        };
+        let area = area.round_to_pixels(scale);
         let p = ui.painter().with_clip_rect(sheet);
         stage::place(&p, area);
         heading(&p, sheet, SECTIONS[section].0, SECTIONS[section].1);
@@ -195,9 +281,22 @@ impl Page {
             let to = input.triggers[side] as f32 / 255.0;
             ui.ctx().animate_value_with_time(Id::new(("trigger", side)), to, 0.1)
         });
-        let look = parts::look(&model, &self.state, down, section == TEST, triggers, accent);
+        let fit = if section == FUNCTIONS { buttons::fit(sheet) } else { 1.0 };
+        let view = View {
+            distance: self.orbit.distance() * fit,
+            ..self.orbit.view
+        };
+        let mut marks = (GREEN, [0.0; BUTTONS.len()]);
         if section == TEST {
+            let tested = parts::tested(&self.state);
+            marks.1 = std::array::from_fn(|button| if tested[button] { parts::green(button) } else { 0.0 });
             self.test(ui, sheet, area, split);
+        } else if section == FUNCTIONS {
+            let camera = Camera::new(&view, model.middle, area.width() / area.height());
+            marks = (accent, self.buttons(ui, sheet, (&stage, area), (&model, &camera), accent));
+            if !ui.input(|input| input.pointer.any_down()) && !self.listening() {
+                self.keep();
+            }
         } else {
             p.hline(sheet.x_range().shrink(PAD), split, Stroke::new(1.0, LINE));
             self.lights(
@@ -206,11 +305,8 @@ impl Page {
             );
         }
         Picture {
-            view: View {
-                distance: self.orbit.distance(),
-                ..self.orbit.view
-            },
-            look,
+            view,
+            look: parts::look(&model, &self.state, down, marks, triggers, accent),
             size: [area.width(), area.height()].map(|side| (side * scale).round() as u32),
             model,
         }
@@ -400,13 +496,13 @@ mod tests {
         assert!(paths(&mut page).is_empty());
         frame(&mut page, TEST, true, true);
         frame(&mut page, TEST, true, true);
-        assert_eq!(paths(&mut page), [link::OPEN]);
+        assert_eq!(paths(&mut page), ["api/watch", link::OPEN]);
         page.hear(Said::Done(link::OPEN, Ok(())));
         page.hear(Said::Live(connected(Input::default())));
         frame(&mut page, TEST, true, true);
         assert_eq!(paths(&mut page), ["api/check", "api/react"]);
         page.rest();
-        assert_eq!((paths(&mut page), page.busy()), (vec![link::CLOSE], true));
+        assert_eq!((paths(&mut page), page.busy()), (vec!["api/watch", link::CLOSE], true));
         page.hear(Said::Done(link::CLOSE, Ok(())));
         assert!(!page.busy());
     }
@@ -419,7 +515,68 @@ mod tests {
         frame(&mut page, TEST, true, true);
         page.orders.clear();
         frame(&mut page, TEST, true, false);
-        assert_eq!((page.orders[0].path, &page.orders[0].body["on"]), ("api/react", &json!(false)));
+        let last = page.orders.last().unwrap();
+        assert_eq!((last.path, &last.body["on"]), ("api/react", &json!(false)));
+    }
+
+    /// Functions are asked for in the background, stay when nobody looks, and end with the program.
+    #[test]
+    fn functions_keep_the_controller_until_the_program_closes() {
+        let mut page = Page::default();
+        page.follow(true);
+        assert!(paths(&mut page).is_empty());
+        let mut map = umbra_controller::map::Map::default();
+        let action = umbra_controller::map::Action::Off;
+        let when = Default::default();
+        map.set(12, Some(umbra_controller::map::Spot { when, action }));
+        page.hear(Said::Map(map));
+        assert_eq!(paths(&mut page), [link::OPEN]);
+        page.hear(Said::Live(connected(Input::default())));
+
+        frame(&mut page, FUNCTIONS, true, true);
+        assert_eq!(paths(&mut page), ["api/watch", "api/check", "api/react"]);
+        page.rest();
+        assert_eq!(paths(&mut page), ["api/watch", "api/react", "api/check"]);
+        assert!(!page.busy() && page.battery().is_none() && page.opened);
+
+        page.follow(false);
+        page.follow(true);
+        assert_eq!(paths(&mut page), [link::OPEN]);
+        page.end();
+        assert_eq!((paths(&mut page), page.busy()), (vec![link::CLOSE], true));
+        page.follow(true);
+        assert!(paths(&mut page).is_empty());
+    }
+
+    #[test]
+    fn a_change_is_saved_once_and_before_the_end() {
+        let mut page = Page::default();
+        frame(&mut page, FUNCTIONS, false, true);
+        page.orders.clear();
+        page.editor.map.set(
+            5,
+            Some(umbra_controller::map::Spot {
+                when: Default::default(),
+                action: umbra_controller::map::Action::Off,
+            }),
+        );
+        frame(&mut page, FUNCTIONS, false, true);
+        frame(&mut page, FUNCTIONS, false, true);
+        assert_eq!((paths(&mut page), page.busy()), (vec![link::MAP], true));
+        page.hear(Said::Done(link::MAP, Ok(())));
+        assert!(!page.busy());
+        page.editor.map.set(5, None);
+        page.end();
+        assert_eq!((paths(&mut page), page.busy()), (vec![link::MAP], true));
+
+        page.hear(Said::Done(link::MAP, Err("disco cheio".into())));
+        frame(&mut page, FUNCTIONS, false, true);
+        assert!(paths(&mut page).is_empty()); // not in a loop
+        page.end();
+        assert_eq!((paths(&mut page), page.busy()), (vec![link::MAP], true));
+        page.hear(Said::Done(link::MAP, Ok(())));
+        page.end();
+        assert!(paths(&mut page).is_empty());
     }
 
     #[test]
@@ -455,7 +612,7 @@ mod tests {
         let lean = |name| look.leans.iter().find(|lean| lean.part == part(name)).unwrap().by;
         assert!(lean("stick_left")[2] < 0.0 && lean("stick_right")[0] < 0.0 && lean("trigger_left")[0] < 0.0);
         assert!(look.tilt[0] > 0.0);
-        frame(&mut page, 1, true, true);
+        frame(&mut page, 2, true, true);
         page.rest();
         assert_eq!(frame(&mut page, TEST, false, true).look.tilt, [0.0; 3]);
     }

@@ -4,8 +4,6 @@ use umbra_controller::State;
 use umbra_controller::protocol::BUTTONS;
 use umbra_gfx::{Lean, Look, Model, Tint};
 
-use crate::theme::GREEN;
-
 /// The parts of each of `BUTTONS`: the button itself, and then what is printed on it.
 const PARTS: [&[&str]; BUTTONS.len()] = [
     &["dpad_up"],
@@ -73,8 +71,34 @@ fn part(model: &Model, name: &str) -> usize {
     model.part(name).unwrap_or_else(|| panic!("controller.glb: {name}"))
 }
 
-/// `down` is how far each button is on the way to pressed, from 0 to 1.
-pub fn look(model: &Model, state: &State, down: [f32; BUTTONS.len()], testing: bool, triggers: [f32; 2], accent: Color32) -> Look {
+/// The button of a part, if it is of one.
+pub fn button(model: &Model, part: usize) -> Option<usize> {
+    PARTS
+        .iter()
+        .position(|names| names.iter().any(|name| self::part(model, name) == part))
+}
+
+/// The middle of the top of a button.
+pub fn top(model: &Model, button: usize) -> [f32; 3] {
+    let [low, high] = model.corners(part(model, PARTS[button][0]));
+    [(low[0] + high[0]) / 2.0, high[1], (low[2] + high[2]) / 2.0]
+}
+
+/// How green a button is after it is tested. The touchpad is large: the same green would hide the rest.
+pub fn green(button: usize) -> f32 {
+    if button == TOUCHPAD { 0.18 } else { 0.42 }
+}
+
+/// `down` is how far each button is on the way to pressed, from 0 to 1, and `marks` the color and how much
+/// of it each one has while nobody touches it.
+pub fn look(
+    model: &Model,
+    state: &State,
+    down: [f32; BUTTONS.len()],
+    marks: (Color32, [f32; BUTTONS.len()]),
+    triggers: [f32; 2],
+    accent: Color32,
+) -> Look {
     let mut look = Look {
         tilt: tilt(triggers),
         ..Default::default()
@@ -91,7 +115,6 @@ pub fn look(model: &Model, state: &State, down: [f32; BUTTONS.len()], testing: b
             });
         }
     }
-    let tested = tested(state);
     for (button, names) in PARTS.iter().enumerate() {
         let trigger = TRIGGERS.iter().position(|of| *of == button);
         let stick = STICKS.iter().position(|of| *of == button);
@@ -101,17 +124,14 @@ pub fn look(model: &Model, state: &State, down: [f32; BUTTONS.len()], testing: b
             (_, Some(_)) => down[button].max(at[0].hypot(at[1]).min(1.0) * 0.45),
             _ => down[button],
         };
-        if lit > 0.02 {
-            let color = rgb(accent);
-            look.tints.push(Tint {
-                part: part(names[0]),
-                color,
-                amount: lit,
-            });
-        } else if testing && tested[button] {
-            // The touchpad is large: the same green would hide the rest.
-            let amount = if button == TOUCHPAD { 0.18 } else { 0.42 };
-            let color = rgb(GREEN);
+        let (mark, amount) = (marks.0, marks.1[button]);
+        let (color, amount) = if lit > 0.02 && (mark != accent || lit > amount) {
+            (accent, lit)
+        } else {
+            (mark, amount)
+        };
+        if amount > 0.0 {
+            let color = rgb(color);
             look.tints.push(Tint {
                 part: part(names[0]),
                 color,

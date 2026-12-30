@@ -1,10 +1,15 @@
-//! DualShock 4 and compatible controllers, over Bluetooth. Only opened while someone is looking at it.
+//! DualShock 4 and compatible controllers, over Bluetooth. Only opened while someone is looking at it, or
+//! while its buttons do something in the computer.
 pub mod check;
+pub mod hands;
+pub mod map;
+mod pc;
 pub mod protocol;
 mod radio;
+pub mod ready;
 pub mod show;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::{JoinHandle, spawn};
 use std::time::{Duration, Instant};
@@ -15,6 +20,8 @@ use umbra_core::{Module, Notify, Reply, Result, data_dir};
 use umbra_hid::{Access, Handle, Interface, describe, get_feature, open, serial};
 
 use check::Check;
+use hands::{Act, Hands};
+use map::Map;
 use protocol::{Input, Output};
 use show::{Light, Show};
 
@@ -33,16 +40,23 @@ struct Session {
     sent: Option<(Output, Instant)>,
     connected: bool,
     leaving: bool,
+    map: Arc<Map>,
+    hands: Hands,
+    /// Someone is looking at what the hands do. If not, there is no need to tell.
+    seen: bool,
+    /// The person is choosing the functions, so they do nothing.
+    paused: bool,
 }
 
 impl Session {
-    /// Takes one message in. Says whether there is something new to see, and what has to go out.
-    fn feed(&mut self, input: Input, now: Instant) -> (bool, Option<Output>) {
+    /// Takes one message in. Says whether there is something new to see, what has to go out, and what the
+    /// computer has to do.
+    fn feed(&mut self, input: Input, now: Instant) -> (bool, Option<Output>, Vec<Act>) {
         let (since, count) = self.counting.get_or_insert((now, 0));
         *count += 1;
-        let mut news = input != self.input;
+        let mut news = self.seen && input != self.input || input.battery != self.input.battery;
         if now.duration_since(*since) >= Duration::from_secs(1) {
-            news |= self.rate != *count;
+            news |= self.seen && self.rate != *count;
             self.rate = *count;
             self.counting = Some((now, 0));
         }
@@ -60,7 +74,9 @@ impl Session {
         if due {
             self.sent = Some((output, now));
         }
-        (news || due, due.then_some(output))
+        let map = (!self.paused && !self.leaving).then_some(&*self.map);
+        let acts = self.hands.step(map, &input, now);
+        (news || due && self.seen, due.then_some(output), acts)
     }
 }
 
@@ -96,6 +112,7 @@ pub struct Panel {
     listener: Mutex<Option<JoinHandle<()>>>,
     notify: Arc<OnceLock<Notify>>,
     file: PathBuf,
+    map_file: PathBuf,
 }
 
 #[derive(Deserialize)]
@@ -106,49 +123,96 @@ struct Shake {
     time: u64,
 }
 
+const LIGHT: &str = "controller.json";
+const MAP: &str = "controller-buttons.json";
+
+/// What the buttons do, without touching the controller.
+pub fn saved_map() -> Map {
+    saved(&data_dir().join(MAP))
+}
+
+/// Who is looking, and whether the window is in front.
+#[derive(Deserialize)]
+struct Watch {
+    seen: bool,
+    front: bool,
+}
+
+fn save(file: &Path, value: &impl Serialize) -> Result<()> {
+    std::fs::create_dir_all(file.parent().unwrap_or(file)).map_err(|e| e.to_string())?;
+    let text = serde_json::to_string(value).map_err(|e| e.to_string())?;
+    std::fs::write(file, text).map_err(|e| e.to_string())
+}
+
+fn saved<T: Default + for<'a> Deserialize<'a>>(file: &Path) -> T {
+    let text = std::fs::read(file).ok();
+    text.and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default()
+}
+
 fn parse<'a, T: Deserialize<'a>>(body: &'a [u8]) -> Result<T> {
     serde_json::from_slice(body).map_err(|e| e.to_string())
 }
 
-fn listen(session: &Mutex<Session>, notify: &OnceLock<Notify>, reader: &Handle, writer: &Handle, length: usize) {
+fn listen(session: &Mutex<Session>, notify: &OnceLock<Notify>, reader: Handle, writer: Handle, length: usize) {
     let tell = || notify.get().iter().for_each(|notify| notify());
-    while let Some(report) = umbra_hid::read(reader, length) {
+    let mut off = false;
+    while let Some(report) = umbra_hid::read(&reader, length) {
         let Some(input) = protocol::read(&report) else { continue };
-        let (news, output, leaving) = {
+        let (news, output, acts, leaving) = {
             let mut session = session.lock().unwrap();
-            let (news, output) = session.feed(input, Instant::now());
-            (news, output, session.leaving)
+            let (news, output, acts) = session.feed(input, Instant::now());
+            (news, output, acts, session.leaving)
         };
-        // The lock is free while the radio works.
-        if output.is_some_and(|output| !umbra_hid::write(writer, &protocol::write(&output))) || leaving {
+        // The lock is free while Windows and the radio work.
+        off |= pc::perform(&acts);
+        if output.is_some_and(|output| !umbra_hid::write(&writer, &protocol::write(&output))) || leaving {
             break;
+        }
+        if off {
+            // One more message, to stop the motors and let the keys go.
+            session.lock().unwrap().leaving = true;
         }
         if news {
             tell();
         }
     }
-    session.lock().unwrap().connected = false;
+    let acts = {
+        let mut session = session.lock().unwrap();
+        session.connected = false;
+        session.hands.release()
+    };
+    pc::perform(&acts);
+    if off && let Some(address) = serial(&writer).as_deref().and_then(radio::address) {
+        drop((reader, writer));
+        radio::disconnect(address);
+    }
     tell();
 }
 
 impl Panel {
     pub fn new() -> Self {
-        Self::saved_in(data_dir().join("controller.json"))
+        Self::saved_in(data_dir().join(LIGHT))
     }
 
     fn saved_in(file: PathBuf) -> Self {
-        let light: Light = std::fs::read(&file)
-            .ok()
-            .and_then(|text| serde_json::from_slice(&text).ok())
-            .unwrap_or_default();
-        let mut session = Session::default();
-        session.show.light = light;
+        let map_file = file.with_file_name(MAP);
+        let mut session = Session {
+            map: Arc::new(saved(&map_file)),
+            ..Default::default()
+        };
+        session.show.light = saved(&file);
         Self {
             session: Arc::new(Mutex::new(session)),
             listener: Mutex::new(None),
             notify: Arc::new(OnceLock::new()),
             file,
+            map_file,
         }
+    }
+
+    #[cfg(test)]
+    fn map(&self) -> Arc<Map> {
+        self.session.lock().unwrap().map.clone()
     }
 
     fn open(&self) -> Result<()> {
@@ -169,12 +233,15 @@ impl Panel {
             let light = session.show.light;
             *session = Session {
                 connected: true,
+                map: session.map.clone(),
+                seen: session.seen,
+                paused: session.paused,
                 ..Default::default()
             };
             session.show.light = light;
         }
         let (session, notify) = (self.session.clone(), self.notify.clone());
-        *listener = Some(spawn(move || listen(&session, &notify, &reader, &writer, found.input_len)));
+        *listener = Some(spawn(move || listen(&session, &notify, reader, writer, found.input_len)));
         Ok(())
     }
 
@@ -217,9 +284,20 @@ impl Panel {
             "api/light" => {
                 let light: Light = parse(body)?;
                 self.session.lock().unwrap().show.light = light;
-                let folder = self.file.parent().unwrap_or(&self.file);
-                std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
-                std::fs::write(&self.file, json!(light).to_string()).map_err(|e| e.to_string())?;
+                save(&self.file, &light)?;
+            }
+            "api/map" => {
+                let map: Map = parse(body)?;
+                save(&self.map_file, &map)?;
+                self.session.lock().unwrap().map = Arc::new(map);
+            }
+            "api/watch" => {
+                let Watch { seen, front } = parse(body)?;
+                {
+                    let mut session = self.session.lock().unwrap();
+                    (session.seen, session.paused) = (seen, seen && front);
+                }
+                self.notify.get().iter().for_each(|notify| notify());
             }
             "api/shake" => {
                 let Shake { heavy, light, time } = parse(body)?;
@@ -310,6 +388,64 @@ mod tests {
         let (start, mut session) = (Instant::now(), Session::default());
         (0..=200).for_each(|i| _ = session.feed(Input::default(), at(start, i * 5)));
         assert_eq!(session.rate, 201);
+    }
+
+    #[test]
+    fn nobody_is_told_about_the_hands_while_nobody_looks() {
+        let (start, mut session) = (Instant::now(), Session::default());
+        let input = |buttons, level| Input {
+            buttons,
+            battery: protocol::Battery { level, cable: false },
+            ..Default::default()
+        };
+        assert!(session.feed(input(0, Some(95)), start).0);
+        assert!(!session.feed(input(CROSS, Some(95)), at(start, 5)).0);
+        assert!(session.feed(input(CROSS, Some(85)), at(start, 10)).0);
+        session.seen = true;
+        assert!(session.feed(input(0, Some(85)), at(start, 15)).0);
+    }
+
+    #[test]
+    fn the_functions_stop_while_they_are_chosen_and_when_it_leaves() {
+        let (start, mut session) = (Instant::now(), Session::default());
+        let action = map::Action::Key { mods: 0, key: 4 };
+        let when = map::When::Always;
+        let mut map = Map::default();
+        map.set(5, Some(map::Spot { when, action }));
+        session.map = Arc::new(map);
+        let pressed = Input {
+            buttons: CROSS,
+            ..Default::default()
+        };
+        let key = |down| vec![Act::Press(hands::Press::Key(4), down)];
+        session.feed(Input::default(), start);
+        assert_eq!(session.feed(pressed, at(start, 5)).2, key(true));
+        session.paused = true;
+        assert_eq!(session.feed(pressed, at(start, 10)).2, key(false));
+        session.feed(Input::default(), at(start, 15));
+        assert!(session.feed(pressed, at(start, 20)).2.is_empty());
+        session.paused = false; // it was already down
+        assert!(session.feed(pressed, at(start, 25)).2.is_empty());
+        session.feed(Input::default(), at(start, 30));
+        assert_eq!(session.feed(pressed, at(start, 35)).2, key(true));
+        session.leaving = true;
+        assert_eq!(session.feed(pressed, at(start, 40)).2, key(false));
+    }
+
+    #[test]
+    fn the_functions_are_kept() {
+        let folder = std::env::temp_dir().join(format!("umbra-map-{}", std::process::id()));
+        let file = folder.join("controller.json");
+        let panel = Panel::saved_in(file.clone());
+        assert!(panel.map().spots.is_empty());
+        let body = r#"{"spots":{"share":{"when":"held","action":{"kind":"ready","id":"screenshot"}},
+            "touch":{"when":"always","action":{"kind":"pointer","speed":60}}},"macros":[]}"#;
+        assert_eq!(panel.handle("POST", "api/map", body.as_bytes()).status, 200);
+        assert_eq!(panel.handle("POST", "api/map", b"{\"spots\":3}").status, 400);
+        let map = Panel::saved_in(file).map();
+        assert_eq!(map.of(map::TOUCH).unwrap().action, map::Action::Pointer { speed: 60 });
+        assert_eq!((map.of(12).unwrap().when, map.spots.len()), (map::When::Held, 2));
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

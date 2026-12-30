@@ -8,7 +8,7 @@ Um só lugar para configurar os periféricos no Windows, sem os programas de cad
 | --- | --- |
 | Mouse Attack Shark V6 | botões, DPI, macros, perfis, energia |
 | Teclado Pichau VirgoPro | teclas, sensibilidade, teclas avançadas, macros, luzes, backups |
-| Controle de PS4 e compatíveis, pelo Bluetooth | teste ao vivo, touchpad, luz, vibração, bateria |
+| Controle de PS4 e compatíveis, pelo Bluetooth | teste ao vivo, botões que viram tecla, mouse, atalho ou macro no PC, touchpad, luz, vibração, bateria |
 | Fone Havit H612BT Pro, pelo Bluetooth | cancelamento de ruído, modo jogo, equalizador, graves, agudos, botões, nome, bateria |
 | Fone intra-auricular Kaidi KNC-4226, pelo Bluetooth | conexão e bateria |
 
@@ -21,6 +21,9 @@ Baixe o `umbra.exe` em [Releases](https://github.com/islan-max/umbra/releases), 
 O Windows pode avisar que não conhece o programa, porque ele não tem assinatura digital.
 
 Perfis e backups ficam na pasta `data`, só no seu computador: ao lado do executável, ou em outro lugar apontado pela variável `UMBRA_DATA`.
+
+As funções dos botões do controle valem enquanto o Umbra está aberto, mesmo minimizado. O jogo continua recebendo o botão
+original; por isso cada função pode valer só com o botão do meio apertado.
 
 ## Desenvolvimento
 

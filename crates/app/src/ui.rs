@@ -8,8 +8,9 @@ use crate::devices::{Answer, Light, News, Order, Status};
 use crate::earbuds;
 use crate::headphones;
 use crate::keyboard;
-use crate::mouse::{self, edit::Listen, edit::Press};
+use crate::mouse;
 use crate::stage::Picture;
+use crate::steps::{Listen, Press};
 use crate::theme::*;
 use crate::widgets::hover;
 
@@ -51,7 +52,7 @@ pub const DEVICES: [Device; 5] = [
         kind: "Controle",
         name: "Controle de PS4",
         icon: "\u{E7FC}",
-        sections: &[("Teste", "\u{E9D9}"), ("Luz e vibração", "\u{E706}")],
+        sections: &[("Teste", "\u{E9D9}"), ("Botões", "\u{E7C9}"), ("Luz e vibração", "\u{E706}")],
     },
     Device {
         kind: "Fone",
@@ -114,6 +115,7 @@ impl State {
 
     pub fn learn(&mut self, news: News) {
         self.keyboard.follow(news.statuses[KEYBOARD].light != Light::Off);
+        self.controller.follow(news.statuses[CONTROLLER].light != Light::Off);
         self.news = news;
         self.news.statuses[CONTROLLER].battery = self.controller.battery();
         self.news.statuses[HEADPHONES].battery = self.headphones.battery();
@@ -129,6 +131,13 @@ impl State {
     pub fn ears(&mut self, said: headphones::link::Said) {
         self.headphones.hear(said);
         self.news.statuses[HEADPHONES].battery = self.headphones.battery();
+    }
+
+    /// The program closes.
+    pub fn end(&mut self) {
+        self.keyboard.rest();
+        self.controller.end();
+        self.headphones.rest();
     }
 
     /// The window goes away.
@@ -153,13 +162,15 @@ impl State {
 
     /// The keyboard is being recorded, so its keys do nothing on the screen.
     pub fn listening(&self) -> bool {
-        self.mouse.edit.listen != Listen::Off || self.keyboard.listening()
+        self.mouse.edit.listen != Listen::Off || self.keyboard.listening() || self.controller.listening()
     }
 
     pub fn hear(&mut self, key: u8, down: bool) {
         let at = Instant::now();
         if self.keyboard.listening() {
             self.keyboard.hear(key, down, at);
+        } else if self.controller.listening() {
+            self.controller.press(key, down, at);
         } else {
             self.mouse.edit.keys.push(Press { key, down, at });
         }
@@ -174,6 +185,7 @@ impl State {
     pub fn quiet(&mut self) {
         self.mouse.edit.quiet();
         self.keyboard.quiet();
+        self.controller.quiet();
     }
 
     /// Where each message of the mouse is counted, while someone wants to know.
@@ -228,6 +240,7 @@ pub fn draw(ui: &mut Ui, state: &mut State, maximized: bool) -> After {
             let plugged = state.news.statuses[CONTROLLER].light != Light::Off;
             let picture = state.controller.draw(ui, sheet, state.section, plugged, state.accent);
             state.picture = Some(picture);
+            state.controller.ask(ui, sheet, inside);
         }
         Some(HEADPHONES) => {
             let plugged = state.news.statuses[HEADPHONES].light != Light::Off;
@@ -959,6 +972,30 @@ mod tests {
         state.learn(news);
         wait(&egui, &mut state);
         assert_eq!(only_order(&mut state).0, "api/state");
+    }
+
+    #[test]
+    fn a_function_chosen_with_clicks_is_saved() {
+        let egui = egui::Context::default();
+        fonts(&egui).unwrap();
+        let mut state = State::new();
+        style(&egui, state.accent);
+        state.news.statuses[CONTROLLER].light = Light::On;
+        click(&egui, &mut state, pos2(1080.0, 228.0));
+        click(&egui, &mut state, section(1));
+        assert_eq!((state.device, state.section), (Some(CONTROLLER), 1));
+        state.orders();
+        // "R1", "Mídia e volume" and "Volume mais".
+        for at in [pos2(608.0, 206.0), pos2(760.0, 366.0), pos2(760.0, 248.0)] {
+            click(&egui, &mut state, at);
+        }
+        let orders = state.orders();
+        let maps: Vec<_> = orders.iter().filter(|order| order.path == controller::link::MAP).collect();
+        assert_eq!(maps.len(), 1);
+        let r1 = json!({ "when": "held", "action": { "kind": "ready", "id": "volume_up" } });
+        assert_eq!(maps[0].body, json!({ "spots": { "r1": r1 }, "macros": [] }));
+        // The controller understands what the screen says.
+        serde_json::from_value::<umbra_controller::map::Map>(maps[0].body.clone()).unwrap();
     }
 
     #[test]

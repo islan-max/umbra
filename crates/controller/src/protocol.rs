@@ -35,7 +35,7 @@ pub struct Battery {
     pub cable: bool,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct Input {
     pub buttons: u32,
     /// Left and right, from 0 to 255 to the right and down. 128 is the middle.
@@ -44,6 +44,19 @@ pub struct Input {
     pub triggers: [u8; 2],
     pub fingers: [Option<[u16; 2]>; 2],
     pub battery: Battery,
+}
+
+/// Nobody touching it.
+impl Default for Input {
+    fn default() -> Self {
+        Self {
+            buttons: 0,
+            sticks: [[128; 2]; 2],
+            triggers: [0; 2],
+            fingers: [None; 2],
+            battery: Battery::default(),
+        }
+    }
 }
 
 fn crc(seed: u8, data: &[u8]) -> u32 {

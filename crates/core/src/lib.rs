@@ -1,7 +1,11 @@
 //! What every device module has in common.
+mod steps;
+
 use std::path::PathBuf;
 
 use serde_json::{Value, json};
+
+pub use steps::{Mode, Step};
 
 pub type Result<T> = std::result::Result<T, String>;
 

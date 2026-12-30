@@ -1,19 +1,28 @@
 //! What the controller says, from a thread of its own.
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, sync_channel};
 use std::thread::{sleep, spawn};
 use std::time::Duration;
 
+use umbra_controller::map::Map;
 use umbra_controller::{Panel, State};
 use umbra_core::Module;
 
 use crate::Event;
 use crate::devices::Order;
+use crate::files;
 
 pub const OPEN: &str = "api/open";
 pub const CLOSE: &str = "api/close";
+pub const MAP: &str = "api/map";
+/// Asks the person for a program. It is not for the controller.
+pub const PROGRAM: &str = "program";
 
 pub enum Said {
+    /// The functions of the buttons, as they were saved.
+    Map(Map),
+    Program(Option<PathBuf>),
     Live(Box<State>),
     /// What came out of an order.
     Done(&'static str, Result<(), String>),
@@ -52,8 +61,15 @@ fn ask(panel: &Panel, order: &Order) -> Result<(), String> {
 
 /// Nothing of the controller is touched before the first order. They are done one at a time.
 pub fn serve(orders: Receiver<Order>, tell: impl Fn(Event) + Clone + Send + 'static) {
+    tell(Event::Controller(Said::Map(umbra_controller::saved_map())));
     let mut panel = None;
     for order in orders {
+        if order.path == PROGRAM {
+            // The person can take a while, and the controller does not wait.
+            let tell = tell.clone();
+            spawn(move || tell(Event::Controller(Said::Program(files::program()))));
+            continue;
+        }
         let panel = panel.get_or_insert_with(|| start(tell.clone()));
         let mut result = ask(panel, &order);
         for _ in 1..TRIES {

@@ -1,6 +1,7 @@
 //! The settings of a profile, as they are saved.
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+pub use umbra_core::{Mode, Step};
 use umbra_mouse::protocol::{BUTTON_DEFAULTS, MACRO_BYTES, dpi_slider, snap_dpi};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -50,22 +51,6 @@ pub struct Macro {
     pub mode: Mode,
     pub repeat: u32,
     pub events: Vec<Step>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Mode {
-    Times,
-    Toggle,
-    Hold,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Step {
-    pub key: u8,
-    pub down: bool,
-    /// Pause after it, in milliseconds.
-    pub delay: u32,
 }
 
 impl Default for Settings {
