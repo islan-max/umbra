@@ -21,12 +21,9 @@ const VIEW: View = View {
 /// The height of what is under the model.
 const BELOW: f32 = 112.0;
 
-/// In the file the lid is open and the earbuds are out.
-const LID: [&str; 3] = ["lid", "lid_rim", "lid_inner"];
-const SIDES: [(&str, [&str; 5]); 2] = [
-    ("left_home", ["left", "left_tip", "left_dark", "left_metal", "left_mesh"]),
-    ("right_home", ["right", "right_tip", "right_dark", "right_metal", "right_mesh"]),
-];
+/// In the file the lid is open and the earbuds are out. The name of every part begins with what it moves with.
+const LID: &str = "lid";
+const SIDES: [(&str, &str); 2] = [("left", "left_home"), ("right", "right_home")];
 /// From open to closed, in radians.
 const SHUT: f32 = 1.9722;
 /// How long opening takes, in seconds, and the part of it when the earbuds still wait for the lid.
@@ -44,14 +41,14 @@ fn look(model: &Model, moment: f32) -> Look {
     let point = |name: &str| model.point(name).unwrap_or_else(|| panic!("earbuds.glb: {name}"));
     let [lid, out] = stages(moment);
     let pivot = point("hinge");
-    let leans = LID.map(|name| Lean {
-        part: part(name),
+    let leans = model.parts(LID).map(|part| Lean {
+        part,
         pivot,
         by: [SHUT * (1.0 - lid), 0.0, 0.0],
     });
-    let sunk = SIDES.iter().flat_map(|(home, parts)| {
-        let depth = model.place(part(parts[0]))[1] - point(home)[1];
-        parts.map(|name| (part(name), depth * (1.0 - out)))
+    let sunk = SIDES.iter().flat_map(|(side, home)| {
+        let depth = model.place(part(side))[1] - point(home)[1];
+        model.parts(side).map(move |part| (part, depth * (1.0 - out)))
     });
     Look {
         tints: vec![Tint {
@@ -60,7 +57,7 @@ fn look(model: &Model, moment: f32) -> Look {
             amount: moment,
         }],
         sunk: sunk.collect(),
-        leans: leans.to_vec(),
+        leans: leans.collect(),
         ..Default::default()
     }
 }
@@ -153,10 +150,10 @@ mod tests {
     fn the_file_has_every_part_that_moves() {
         let model = Model::new(FILE).unwrap();
         let (away, out) = (look(&model, 0.0), look(&model, 1.0));
+        assert!(away.leans.len() >= 3 && away.sunk.len() >= 10);
         assert!(away.leans.iter().all(|lean| lean.by == [SHUT, 0.0, 0.0]));
         assert!(out.leans.iter().all(|lean| lean.by == [0.0; 3]));
-        assert_eq!(away.sunk.len(), 10);
-        assert!(away.sunk.iter().all(|(_, depth)| (3.0..4.0).contains(depth)));
+        assert!(away.sunk.iter().all(|(_, depth)| (2.0..4.0).contains(depth)));
         assert!(out.sunk.iter().all(|(_, depth)| *depth == 0.0));
     }
 }

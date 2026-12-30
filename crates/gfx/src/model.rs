@@ -168,6 +168,12 @@ impl Model {
         self.parts.iter().position(|part| part.name == name)
     }
 
+    /// Every part with a name that begins like this.
+    pub fn parts(&self, start: &str) -> impl Iterator<Item = usize> {
+        let named = self.parts.iter().enumerate().filter(move |(_, part)| part.name.starts_with(start));
+        named.map(|(index, _)| index)
+    }
+
     /// Where the file puts a part.
     pub fn place(&self, part: usize) -> Vec3 {
         self.parts[part].place
