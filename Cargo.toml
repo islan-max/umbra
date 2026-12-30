@@ -20,6 +20,7 @@ umbra-hid = { path = "crates/hid" }
 umbra-mouse = { path = "crates/mouse" }
 umbra-keyboard = { path = "crates/keyboard" }
 umbra-controller = { path = "crates/controller" }
+umbra-earbuds = { path = "crates/earbuds" }
 
 [profile.release]
 opt-level = "z"

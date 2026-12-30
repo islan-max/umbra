@@ -1,0 +1,20 @@
+[package]
+name = "umbra-earbuds"
+description = "Fone intra-auricular Kaidi KNC-4226, pelo que o Windows sabe dele"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+umbra-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dependencies.windows-sys]
+workspace = true
+features = [
+    "Win32_Devices_Bluetooth",
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Foundation",
+]
