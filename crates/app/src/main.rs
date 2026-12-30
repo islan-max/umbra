@@ -4,6 +4,7 @@
 mod controller;
 mod devices;
 mod dialog;
+mod earbuds;
 mod files;
 mod frame;
 mod gpu;

@@ -168,6 +168,11 @@ impl Model {
         self.parts.iter().position(|part| part.name == name)
     }
 
+    /// Where the file puts a part.
+    pub fn place(&self, part: usize) -> Vec3 {
+        self.parts[part].place
+    }
+
     /// The smallest and the largest corner of a part.
     pub fn corners(&self, part: usize) -> [Vec3; 2] {
         let start = [[f32::MAX; 3], [f32::MIN; 3]];

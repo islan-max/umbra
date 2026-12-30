@@ -1664,6 +1664,7 @@ dependencies = [
  "serde_json",
  "umbra-controller",
  "umbra-core",
+ "umbra-earbuds",
  "umbra-gfx",
  "umbra-hid",
  "umbra-keyboard",
