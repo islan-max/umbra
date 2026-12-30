@@ -6,4 +6,4 @@ mod view;
 
 pub use model::Model;
 pub use scene::{Lean, Look, Scene, Tint};
-pub use view::{Camera, View};
+pub use view::{Camera, View, narrowed};

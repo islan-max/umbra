@@ -10,6 +10,7 @@ use umbra_core::Module;
 use crate::Event;
 use crate::controller;
 use crate::files;
+use crate::headphones;
 use crate::keyboard::link;
 use crate::mouse::settings::Settings;
 
@@ -29,7 +30,7 @@ pub struct Status {
 }
 
 /// One for each of `ui::DEVICES`, in the same order.
-pub type Statuses = [Status; 3];
+pub type Statuses = [Status; 4];
 
 /// What is saved about the mouse.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -55,6 +56,7 @@ pub enum Device {
     Mouse,
     Keyboard,
     Controller,
+    Headphones,
 }
 
 /// Something to do away from the screen, in the words of `Module::handle`.
@@ -165,14 +167,20 @@ pub fn start(tell: impl Fn(Event) + Clone + Send + 'static) -> impl Fn(Order) + 
     let (controller_box, controller_orders) = channel();
     let controller_tell = tell.clone();
     spawn(move || controller::link::serve(controller_orders, controller_tell));
+    let (headphones_box, headphones_orders) = channel();
+    let headphones_tell = tell.clone();
+    spawn(move || headphones::link::serve(headphones_orders, headphones_tell));
     spawn(move || {
         let panel = Arc::new(umbra_mouse::Panel::new());
-        let (bell, watcher) = (post_box.clone(), post_box.clone());
+        let (bell, watcher, radio) = (post_box.clone(), post_box.clone(), post_box.clone());
         panel.on_change(Box::new(move || {
             let _ = bell.send(Mail::Look);
         }));
         let _watch = umbra_hid::watch(Box::new(move || {
             let _ = watcher.send(Mail::Look);
+        }));
+        let mut bluetooth = umbra_headphones::radio::Watch::new(Box::new(move || {
+            let _ = radio.send(Mail::Look);
         }));
         // Writing to the mouse takes seconds, and the battery still has to be shown: the orders have a thread
         // of their own, and are done in the order they came.
@@ -197,6 +205,7 @@ pub fn start(tell: impl Fn(Event) + Clone + Send + 'static) -> impl Fn(Order) + 
                     mouse(&state),
                     present(umbra_keyboard::device::plugged()),
                     present(umbra_controller::plugged()),
+                    present(bluetooth.plugged()),
                 ],
                 mouse: setup(&state),
             };
@@ -232,6 +241,9 @@ pub fn start(tell: impl Fn(Event) + Clone + Send + 'static) -> impl Fn(Order) + 
         }
         Device::Controller => {
             let _ = controller_box.send(order);
+        }
+        Device::Headphones => {
+            let _ = headphones_box.send(order);
         }
     }
 }

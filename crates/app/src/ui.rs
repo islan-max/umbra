@@ -5,6 +5,7 @@ use egui::{Align2, Color32, CornerRadius, Id, Painter, Rect, Sense, Stroke, Stro
 
 use crate::controller;
 use crate::devices::{Answer, Light, News, Order, Status};
+use crate::headphones;
 use crate::keyboard;
 use crate::mouse::{self, edit::Listen, edit::Press};
 use crate::stage::Picture;
@@ -18,7 +19,7 @@ pub struct Device {
     sections: &'static [(&'static str, &'static str)],
 }
 
-pub const DEVICES: [Device; 3] = [
+pub const DEVICES: [Device; 4] = [
     Device {
         kind: "Mouse",
         name: "Attack Shark V6",
@@ -51,11 +52,18 @@ pub const DEVICES: [Device; 3] = [
         icon: "\u{E7FC}",
         sections: &[("Teste", "\u{E9D9}"), ("Luz e vibração", "\u{E706}")],
     },
+    Device {
+        kind: "Fone",
+        name: "Havit H612BT Pro",
+        icon: "\u{E7F6}",
+        sections: &[("Som", "\u{E767}"), ("Botões e nome", "\u{E7C9}")],
+    },
 ];
 
 const MOUSE: usize = 0;
 const KEYBOARD: usize = 1;
 const CONTROLLER: usize = 2;
+const HEADPHONES: usize = 3;
 
 pub struct State {
     /// `None` is the first screen.
@@ -66,6 +74,7 @@ pub struct State {
     mouse: mouse::Page,
     pub keyboard: keyboard::Page,
     pub controller: controller::Page,
+    headphones: headphones::Page,
     /// The 3D model that goes on the screen, if there is one.
     pub picture: Option<Picture>,
 }
@@ -80,6 +89,7 @@ impl State {
             mouse: mouse::Page::default(),
             keyboard: keyboard::Page::default(),
             controller: controller::Page::default(),
+            headphones: headphones::Page::default(),
             picture: None,
         }
     }
@@ -89,12 +99,14 @@ impl State {
         self.mouse.edit.rest();
         self.keyboard.open();
         self.controller.rest();
+        self.headphones.rest();
     }
 
     pub fn learn(&mut self, news: News) {
         self.keyboard.follow(news.statuses[KEYBOARD].light != Light::Off);
         self.news = news;
         self.news.statuses[CONTROLLER].battery = self.controller.battery();
+        self.news.statuses[HEADPHONES].battery = self.headphones.battery();
     }
 
     /// What the controller says.
@@ -103,10 +115,17 @@ impl State {
         self.news.statuses[CONTROLLER].battery = self.controller.battery();
     }
 
+    /// What the headphones say.
+    pub fn ears(&mut self, said: headphones::link::Said) {
+        self.headphones.hear(said);
+        self.news.statuses[HEADPHONES].battery = self.headphones.battery();
+    }
+
     /// The window goes away.
     pub fn leave(&mut self) {
         self.keyboard.rest();
         self.controller.rest();
+        self.headphones.rest();
     }
 
     pub fn answer(&mut self, answer: Answer) {
@@ -118,6 +137,7 @@ impl State {
         let mut orders = std::mem::take(&mut self.mouse.edit.orders);
         orders.append(&mut self.keyboard.orders);
         orders.append(&mut self.controller.orders);
+        orders.append(&mut self.headphones.orders);
         orders
     }
 
@@ -137,7 +157,7 @@ impl State {
 
     /// A device is receiving something that should not stop in the middle.
     pub fn busy(&self) -> bool {
-        self.mouse.edit.busy || self.keyboard.busy() || self.controller.busy()
+        self.mouse.edit.busy || self.keyboard.busy() || self.controller.busy() || self.headphones.busy()
     }
 
     /// Another program took the keyboard.
@@ -194,9 +214,14 @@ pub fn draw(ui: &mut Ui, state: &mut State, maximized: bool) -> After {
             state.picture = Some(picture);
             state.keyboard.answer(ui, sheet, inside);
         }
-        Some(_) => {
+        Some(CONTROLLER) => {
             let plugged = state.news.statuses[CONTROLLER].light != Light::Off;
             let picture = state.controller.draw(ui, sheet, state.section, plugged, state.accent);
+            state.picture = Some(picture);
+        }
+        Some(_) => {
+            let plugged = state.news.statuses[HEADPHONES].light != Light::Off;
+            let picture = state.headphones.draw(ui, sheet, state.section, plugged, state.accent);
             state.picture = Some(picture);
         }
     }
@@ -318,7 +343,8 @@ fn menu(ui: &mut Ui, state: &mut State, side: Rect) {
     match state.device {
         Some(MOUSE) => state.mouse.edit.footer(ui, rest, &state.news),
         Some(KEYBOARD) => state.keyboard.footer(ui, rest),
-        Some(_) => state.controller.footer(ui, rest),
+        Some(CONTROLLER) => state.controller.footer(ui, rest),
+        Some(_) => state.headphones.footer(ui, rest),
         None => {}
     }
     if let Some(device) = open {
@@ -409,13 +435,13 @@ mod tests {
         let mut state = State::new();
         click(&egui, &mut state, pos2(1080.0, 168.0));
         assert_eq!((state.device, state.section), (Some(0), 0));
-        click(&egui, &mut state, pos2(1080.0, 305.0));
+        click(&egui, &mut state, pos2(1080.0, 335.0));
         assert_eq!((state.device, state.section), (Some(0), 1));
         click(&egui, &mut state, pos2(1080.0, 198.0));
         assert_eq!((state.device, state.section), (Some(1), 0));
         click(&egui, &mut state, pos2(1080.0, 138.0));
         assert_eq!(state.device, None);
-        click(&egui, &mut state, pos2(500.0, 200.0));
+        click(&egui, &mut state, pos2(400.0, 200.0));
         assert_eq!(state.device, Some(1));
         assert!(click(&egui, &mut state, pos2(1111.0, 21.0)) == After::Minimize);
         assert!(click(&egui, &mut state, pos2(1155.0, 21.0)) == After::Close);
@@ -568,7 +594,7 @@ mod tests {
         state.answer(Answer { order, result });
 
         // Back to a key, pressed in the box of "Tecla ou combinação".
-        click(&egui, &mut state, pos2(1080.0, 275.0));
+        click(&egui, &mut state, pos2(1080.0, 305.0));
         wait(&egui, &mut state);
         click(&egui, &mut state, pos2(152.0, 417.0));
         wait(&egui, &mut state);
@@ -585,7 +611,7 @@ mod tests {
     #[test]
     fn the_rate_is_sent() {
         let (egui, mut state) = mouse_page();
-        click(&egui, &mut state, pos2(1080.0, 335.0));
+        click(&egui, &mut state, pos2(1080.0, 365.0));
         wait(&egui, &mut state);
         for (x, rate) in [(856.0, 500), (928.0, 1000)] {
             state.mouse.edit.draft.polling = 125;
@@ -600,7 +626,7 @@ mod tests {
     #[test]
     fn changing_the_profile_asks_before_losing_changes() {
         let (egui, mut state) = mouse_page();
-        click(&egui, &mut state, pos2(1080.0, 425.0));
+        click(&egui, &mut state, pos2(1080.0, 455.0));
         wait(&egui, &mut state);
         click(&egui, &mut state, pos2(800.0, 178.0));
         assert_eq!(state.orders()[0].body["index"], 1);
@@ -619,7 +645,7 @@ mod tests {
     #[test]
     fn only_a_profile_the_mouse_takes_is_exported() {
         let (egui, mut state) = mouse_page();
-        click(&egui, &mut state, pos2(1080.0, 425.0));
+        click(&egui, &mut state, pos2(1080.0, 455.0));
         wait(&egui, &mut state);
         let export = pos2(745.0, 270.0); // one row lower than with a single profile
         state.mouse.edit.draft.buttons[0] = mouse::settings::Button::new("off");
@@ -636,7 +662,7 @@ mod tests {
         let news = std::mem::take(&mut state.news);
         state.mouse = Default::default();
         let rate = pos2(730.0, 254.0); // "125 Hz"
-        click(&egui, &mut state, pos2(1080.0, 335.0));
+        click(&egui, &mut state, pos2(1080.0, 365.0));
         wait(&egui, &mut state);
         click(&egui, &mut state, rate);
         assert_eq!(state.mouse.edit.draft, Default::default());
@@ -675,7 +701,7 @@ mod tests {
         edit.draft.macros[0].events = vec![step(true), step(false)];
         edit.draft.buttons[4] = mouse::settings::Button::of_macro(&id);
         for row in 0..6 {
-            click(&egui, &mut state, pos2(1080.0, 275.0 + 30.0 * row as f32));
+            click(&egui, &mut state, pos2(1080.0, 305.0 + 30.0 * row as f32));
             wait(&egui, &mut state);
             assert_eq!(state.section, row);
             assert!(state.picture.take().is_some());
@@ -688,7 +714,7 @@ mod tests {
     const KEY_D: Pos2 = pos2(334.0, 258.0);
 
     fn section(row: usize) -> Pos2 {
-        pos2(1080.0, 275.0 + 30.0 * row as f32)
+        pos2(1080.0, 305.0 + 30.0 * row as f32)
     }
 
     /// The keyboard page open in one of its sections, with the keyboard already read.
@@ -892,7 +918,7 @@ mod tests {
     fn every_section_of_the_keyboard_draws_in_the_smallest_window() {
         let (egui, mut state) = keyboard_page(0);
         for row in 0..6 {
-            click_in(vec2(900.0, 600.0), &egui, &mut state, pos2(800.0, 275.0 + 30.0 * row as f32));
+            click_in(vec2(900.0, 600.0), &egui, &mut state, pos2(800.0, 305.0 + 30.0 * row as f32));
             assert_eq!(state.section, row);
             assert!(state.picture.take().is_some() && state.orders().is_empty());
         }
