@@ -2,7 +2,7 @@
 
 Um só lugar para configurar os periféricos no Windows, sem os programas de cada fabricante.
 
-> Em beta. A versão atual está em [`VERSION`](VERSION). Projeto independente, sem ligação com os fabricantes.
+> Primeira beta da 1.0: já dá para usar, e ainda vai receber ajustes e correções. Projeto independente, sem ligação com os fabricantes.
 
 | Dispositivo | Situação |
 | --- | --- |
@@ -17,18 +17,19 @@ A tela é desenhada direto na placa de vídeo, sem navegador: até 27 MB de RAM 
 
 ## Usar
 
-```
-cargo build --release
-```
+Baixe o `umbra.exe` em [Releases](https://github.com/islan-max/umbra/releases), coloque em uma pasta só dele e abra. Não precisa instalar.
+O Windows pode avisar que não conhece o programa, porque ele não tem assinatura digital.
 
-O programa fica em `target\release\umbra.exe`. Perfis e backups ficam na pasta `data`, só no seu computador:
-ao lado do executável, ou em outro lugar apontado pela variável `UMBRA_DATA`.
+Perfis e backups ficam na pasta `data`, só no seu computador: ao lado do executável, ou em outro lugar apontado pela variável `UMBRA_DATA`.
 
 ## Desenvolvimento
 
 ```
+cargo build --release
 cargo test --workspace
 ```
+
+O programa compilado fica em `target\release\umbra.exe`.
 
 Cada aparelho é um crate que implementa `Module` (`crates/core`). O app (`crates/app`) tem a janela, as telas e os modelos
 3D, desenhados pelo `crates/gfx`.

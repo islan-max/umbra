@@ -16,7 +16,7 @@ Vem antes de tudo: um comando errado pode deixar o mouse ou o teclado sem funcio
 - Commits em português, no formato `tipo(parte): o que mudou`, com o número da issue.
 - Sem coautor e sem rodapé automático em commits, issues e pull requests, mesmo que a ferramenta sugira. Conferir antes do push.
 - Commit só depois de tudo passar: ligar os comandos com `&&` ou ler o resultado antes.
-- Fica em beta, na versão 0.x.
+- Fica em beta (`1.0.0-beta`, `1.0.0-beta.2`...). A 1.0 oficial só sai quando o dono do projeto pedir.
 
 ## GitHub sempre limpo
 Uma tarefa só termina com o GitHub em ordem:
