@@ -130,10 +130,28 @@ fn messages_come_out_whole_however_they_arrive() {
     }
 }
 
+#[test]
+fn a_press_that_changes_the_game_mode_is_understood() {
+    let now = recorded();
+    for (on, message) in [false, true].into_iter().zip(GOLDEN["game"].as_array().unwrap()) {
+        let got = Inbox::default().feed(&golden(message));
+        assert_eq!(got, [Message::Game(on)]);
+        let after = got[0].apply(&now).map_or(now.game, |after| after.game);
+        assert_eq!(after, on);
+    }
+    // Other news of the brand is not about it.
+    for data in [[2, 1], [1, 0], [1, 3]] {
+        let message = [&[0xFE, 0xDC, 0xBA, 0xC0, 0xFF, 0, 3, 7][..], &data, &[0xEF]].concat();
+        assert_eq!(Inbox::default().feed(&message), []);
+    }
+}
+
 /// How the made-up headphones behave.
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
     Good,
+    /// Someone turns the game mode on with the button.
+    Pressed,
     /// Says yes, and changes nothing.
     Deaf,
     Refuses,
@@ -214,6 +232,9 @@ fn headphones(mut stream: TcpStream, kind: Kind, seen: &Seen) -> std::io::Result
         stream.write_all(last)?;
         if kind == Kind::Leaves && command == 0xC1 {
             return Ok(());
+        }
+        if kind == Kind::Pressed && command == 0xC1 {
+            stream.write_all(&golden(&GOLDEN["game"][1]))?;
         }
         if kind == Kind::Good && command == 0xC1 {
             // Someone moves the bass on the phone.
@@ -299,6 +320,10 @@ fn what_changes_on_the_headphones_is_told() {
     bench.post("api/open", Value::Null).unwrap();
     bench.wait(|state| state.settings.as_ref().unwrap().tone == [3, 0]);
     assert!(rang.load(Ordering::Relaxed) > 0);
+
+    let bench = Bench::new(Kind::Pressed);
+    bench.post("api/open", Value::Null).unwrap();
+    bench.wait(|state| state.settings.as_ref().unwrap().game);
 }
 
 #[test]

@@ -128,7 +128,7 @@ fn listen(mut stream: &TcpStream, shared: &Shared, replies: &Sender<Message>) {
                     let _ = replies.send(message);
                 }
                 Message::Battery(level) => shared.update(|state| state.battery = Some(level)),
-                Message::Changed(_) => shared.update(|state| {
+                Message::Changed(_) | Message::Game(_) => shared.update(|state| {
                     if let Some(after) = state.settings.as_ref().and_then(|now| message.apply(now)) {
                         state.settings = Some(after);
                     }

@@ -22,6 +22,8 @@ const SET_DEVICE: u8 = 0xC0;
 /// What the headphones tell without being asked: a change in the sound, and that they are still there.
 const CHANGED: u8 = 0x09;
 const ALIVE: u8 = 0xC2;
+/// What the brand added: here, one and the new work mode, when a press changes it.
+const BRAND: u8 = 0xFF;
 
 /// Everything about the subject.
 const ALL: [u8; 4] = [0xFF; 4];
@@ -283,6 +285,8 @@ pub enum Message {
     },
     /// Items of the sound that changed.
     Changed(Vec<u8>),
+    /// A press turned the game mode on or off.
+    Game(bool),
     /// In percent.
     Battery(u8),
 }
@@ -300,6 +304,10 @@ impl Message {
                 })
             }
             (_, CHANGED) => Some(Self::Changed(data.strip_prefix(&[*data.first()?, COMMON])?.to_vec())),
+            (_, BRAND) => match data {
+                [_, 1, mode @ 1..=2] => Some(Self::Game(*mode == 2)),
+                _ => None,
+            },
             // A number, who they are, the address and whether there is a sound come first.
             (_, ALIVE) => Some(Self::Battery(level(*data.get(15)?))),
             _ => None,
@@ -308,9 +316,12 @@ impl Message {
 
     /// The new settings, when this is news about them.
     pub fn apply(&self, settings: &Settings) -> Option<Settings> {
-        let Self::Changed(data) = self else { return None };
         let mut after = settings.clone();
-        after.hear(data)?;
+        match self {
+            Self::Changed(data) => after.hear(data)?,
+            Self::Game(on) => after.game = *on,
+            _ => return None,
+        }
         (after != *settings).then_some(after)
     }
 }
