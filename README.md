@@ -1,5 +1,7 @@
 # Umbra
 
+![Os cinco aparelhos em uma mesa, com a sombra de uma arraia passando por cima](.github/cover.webp)
+
 Um só lugar para configurar os periféricos no Windows, sem os programas de cada fabricante.
 
 > Primeira beta da 1.0: já dá para usar, e ainda vai receber ajustes e correções. Projeto independente, sem ligação com os fabricantes.
@@ -53,6 +55,8 @@ de thegraphicsgeek ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), 
 
 Modelo 3D do controle feito a partir de [DualShock 4 PlayStation Controller](https://sketchfab.com/3d-models/dualshock-4-playstation-controller-e3c2f0dc16524fc19cdde45bad1de1a9),
 de shaielwolf ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), com cores, letras, etiqueta e luzes refeitas.
+
+A capa foi feita com os modelos 3D do programa, incluindo esses dois.
 
 ## Licença
 
