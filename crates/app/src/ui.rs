@@ -293,8 +293,20 @@ fn light(p: &Painter, at: egui::Pos2, status: &Status) {
 }
 
 pub fn heading(p: &Painter, sheet: Rect, title: &str, about: &str) {
-    p.text(sheet.min + vec2(PAD, 30.0), Align2::LEFT_CENTER, title, semibold(22.0), TEXT);
-    p.text(sheet.min + vec2(PAD, 56.0), Align2::LEFT_CENTER, about, text(13.0), DIM);
+    heading_in(p, sheet.min, title, about, [TEXT, DIM]);
+}
+
+/// The title of a page over something light needs a dark line around it.
+pub fn heading_over(p: &Painter, sheet: Rect, title: &str, about: &str) {
+    for by in [vec2(-1.0, 0.0), vec2(1.0, 0.0), vec2(0.0, -1.0), vec2(0.0, 1.0)] {
+        heading_in(p, sheet.min + by, title, about, [SHEET; 2]);
+    }
+    heading(p, sheet, title, about);
+}
+
+fn heading_in(p: &Painter, from: egui::Pos2, title: &str, about: &str, colors: [Color32; 2]) {
+    p.text(from + vec2(PAD, 30.0), Align2::LEFT_CENTER, title, semibold(22.0), colors[0]);
+    p.text(from + vec2(PAD, 56.0), Align2::LEFT_CENTER, about, text(13.0), colors[1]);
 }
 
 fn menu(ui: &mut Ui, state: &mut State, side: Rect) {
@@ -800,8 +812,13 @@ mod tests {
         news.statuses[KEYBOARD].light = Light::On;
         state.learn(news);
         click(&egui, &mut state, pos2(1080.0, 198.0));
-        assert_eq!(state.orders()[0].path, "api/state");
+        let asked: Vec<_> = state.orders().iter().map(|order| order.path).collect();
+        assert_eq!(asked, ["api/color", "api/state"]);
         assert!(state.orders().is_empty() && !state.busy()); // asked only once
+        state.keyboard.receive(keyboard::link::Answer {
+            result: Ok(None),
+            color: "black",
+        });
         state.keyboard.receive(sample(&[], &[]));
         click(&egui, &mut state, section(row));
         for _ in 0..6 {
@@ -817,6 +834,19 @@ mod tests {
         let order = orders.remove(0);
         assert_eq!(order.to, crate::devices::Device::Keyboard);
         (order.path, order.body)
+    }
+
+    #[test]
+    fn the_drawing_gets_the_color_of_the_keyboard() {
+        let (egui, mut state) = keyboard_page(5);
+        click(&egui, &mut state, pos2(179.0, 628.0));
+        assert_eq!(only_order(&mut state), ("api/color", json!({ "color": "white" })));
+        assert_eq!(state.keyboard.finish(), keyboard::board::Finish::White); // at once
+        state.keyboard.receive(keyboard::link::Answer {
+            result: Err("disco cheio".into()),
+            color: "black",
+        });
+        assert_eq!(state.keyboard.finish(), keyboard::board::Finish::Black);
     }
 
     #[test]
@@ -841,7 +871,7 @@ mod tests {
         click(&egui, &mut state, pos2(180.0, 483.0)); // "Várias teclas juntas"
         assert_eq!(only_order(&mut state), ("api/settings", json!({ "changes": { "nkro": false } })));
         let result = Err("não respondeu".into());
-        state.keyboard.receive(keyboard::link::Answer { result });
+        state.keyboard.receive(keyboard::link::Answer { result, color: "black" });
         assert_eq!(only_order(&mut state).0, "api/state");
         assert!(!state.busy());
     }
@@ -886,13 +916,19 @@ mod tests {
             let (egui, mut state) = keyboard_page(1);
             click(&egui, &mut state, pos2(105.0, 577.0)); // "Testar ao vivo"
             assert_eq!(only_order(&mut state), ("api/live", json!({ "mode": "test" })));
-            state.keyboard.receive(keyboard::link::Answer { result: Ok(None) });
+            state.keyboard.receive(keyboard::link::Answer {
+                result: Ok(None),
+                color: "black",
+            });
             wait(&egui, &mut state);
             assert!(state.listening() && state.busy());
             leave(&egui, &mut state);
             assert_eq!(only_order(&mut state), ("api/live", json!({ "mode": "off" })));
             assert!(!state.listening() && state.busy()); // the window waits for the answer
-            state.keyboard.receive(keyboard::link::Answer { result: Ok(None) });
+            state.keyboard.receive(keyboard::link::Answer {
+                result: Ok(None),
+                color: "black",
+            });
             assert!(!state.busy());
         }
     }

@@ -3,11 +3,11 @@ use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
-use umbra_core::hex;
+use umbra_core::{Module, hex};
 use umbra_keyboard::codec::*;
 use umbra_keyboard::controller::Controller;
 use umbra_keyboard::device::*;
-use umbra_keyboard::{Data, Error, Result};
+use umbra_keyboard::{Data, Error, Panel, Result};
 
 fn info() -> Info {
     serde_json::from_value(json!({
@@ -453,4 +453,20 @@ fn advanced_macros_and_packets_match_python() {
     }
     let values: serde_json::Map<String, Value> = d.values.iter().map(|(k, v)| (k.to_string(), json!(v))).collect();
     assert_eq!(g["travel_live"], json!([values, d.calibrated]));
+}
+
+#[test]
+fn the_color_is_saved_and_never_sent_to_the_keyboard() {
+    let folder = std::env::temp_dir().join(format!("umbra-keyboard-{}", std::process::id()));
+    let notes = folder.join("keyboard.json");
+    let (fake, controller) = setup();
+    let before = fake.memory.lock().unwrap().clone();
+    let panel = Panel::with(controller, notes.clone());
+    assert_eq!(panel.color(), "black");
+    assert_eq!(panel.handle("POST", "api/color", br#"{"color":"white"}"#).status, 200);
+    assert_eq!(panel.handle("POST", "api/color", br#"{"color":"pink"}"#).status, 400);
+    assert_eq!(panel.color(), "white");
+    assert_eq!(*fake.memory.lock().unwrap(), before);
+    assert_eq!(Panel::with(setup().1, notes).color(), "white");
+    std::fs::remove_dir_all(folder).unwrap();
 }

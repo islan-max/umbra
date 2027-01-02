@@ -231,6 +231,8 @@ Light lit(Pixel i, bool front) {
         light = cap_light * exp(-max(on.y, 0) * reach) * side;
         o.shade = lerp(1, smoothstep(-0.35, 0.85, on.y) * 0.8 + 0.2, side);
     }
+    else if (kind == CLOTH) // this one has the color of its edge there
+        light = 0;
     o.glow = i.glow.rgb + leds.Sample(smooth, float2(on.x / 32 + 0.5, on.z / 11 + 0.5)).rgb * power * light;
 
     float open = kind == BURIED ? 1 : key_reaches(i.world + normalize(i.normal) * (front ? 0.03 : -0.03));
@@ -252,10 +254,14 @@ Light lit(Pixel i, bool front) {
     float all = room * square(o.n, 8);
     o.matte += all * o.color * (1 - once - more);
     o.shine += room * mirrored(to, o.rough) * lerp(once, metal_once, metal) + all * lerp(more, metal_more, metal);
-    if (kind == CLOTH)
-        o.shine += 0.0065 * (sheen(o.n, o.v, key_at, o.facing) * key_light * open + sheen(o.n, o.v, rim_at, o.facing) * rim_light
-            + sheen(o.n, o.v, fill_at, o.facing) * fill_light
-            + all * exp(-2.3408 * o.facing - 0.6165));
+    if (kind == CLOTH) {
+        float3 edge = i.spill.rgb;
+        float taken = exp(-2.3408 * o.facing - 0.6165);
+        float left = 1 - max(edge.r, max(edge.g, edge.b)) * taken;
+        o.matte *= left;
+        o.shine = o.shine * left + edge * (sheen(o.n, o.v, key_at, o.facing) * key_light * open
+            + sheen(o.n, o.v, rim_at, o.facing) * rim_light + sheen(o.n, o.v, fill_at, o.facing) * fill_light + all * taken);
+    }
     return o;
 }
 

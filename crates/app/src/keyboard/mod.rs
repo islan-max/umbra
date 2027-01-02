@@ -1,6 +1,6 @@
 //! The keyboard in 3D, with its options underneath.
 mod advanced;
-mod board;
+pub mod board;
 mod inside;
 mod keys;
 mod lights;
@@ -20,16 +20,17 @@ use egui::emath::GuiRounding;
 use egui::epaint::{RectShape, TextShape};
 use egui::{Align2, Color32, CornerRadius, Id, Key, Painter, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
 use serde_json::{Value, json};
+use umbra_keyboard::COLORS;
 use umbra_keyboard::codec::Action;
 
 use crate::devices::{Device, Order};
 use crate::dialog::{self, Notice, Question};
 use crate::stage::{self, Table};
 use crate::theme::*;
-use crate::ui::heading;
+use crate::ui::{heading, heading_over};
 use crate::widgets::{Kind, button_in, fitted, hover, tint};
-use board::{Board, Body, Dress, Tint};
-use link::{Answer, Known, LIVE, Live, STATE};
+use board::{Board, Body, Dress, Finish, Tint};
+use link::{Answer, COLOR, Known, LIVE, Live, STATE};
 
 /// In the order of the menu.
 const SECTIONS: [(&str, &str); 6] = [
@@ -80,6 +81,7 @@ enum Job {
     /// Closes the editor that was open too.
     Finish(&'static str),
     Watch,
+    Color,
 }
 
 /// The keyboard is saying how deep each key is.
@@ -111,6 +113,8 @@ pub struct Page {
     body: Option<Rc<Body>>,
     /// Lives while the page is open.
     board: Option<Board>,
+    /// The color of the keyboard, and if it was asked.
+    finish: Option<Finish>,
     /// The section in the last picture.
     section: usize,
     known: Option<Arc<Known>>,
@@ -138,6 +142,7 @@ impl Default for Page {
         Self {
             body: None,
             board: None,
+            finish: None,
             section: 0,
             known: None,
             trouble: None,
@@ -183,6 +188,11 @@ impl Page {
     /// Something is being written, or the keyboard is not in its normal state.
     pub fn busy(&self) -> bool {
         self.watch != Watch::Off || self.jobs.iter().any(|job| *job != Job::Read)
+    }
+
+    /// The color of the drawing.
+    pub fn finish(&self) -> Finish {
+        self.finish.unwrap_or_default()
     }
 
     pub fn listening(&self) -> bool {
@@ -276,6 +286,14 @@ impl Page {
 
     pub fn receive(&mut self, answer: Answer) {
         let job = self.jobs.pop_front();
+        // While a new one is being saved, the drawing already has it.
+        if !self.jobs.contains(&Job::Color) {
+            self.finish = Finish::ALL
+                .iter()
+                .zip(COLORS)
+                .find(|(_, name)| *name == answer.color)
+                .map(|(one, _)| one.0);
+        }
         match answer.result {
             Ok(known) => {
                 if known.is_some() {
@@ -344,6 +362,10 @@ impl Page {
 
     /// `section` is the one open in the menu.
     pub fn draw(&mut self, ui: &mut Ui, (sheet, corners): (Rect, CornerRadius), section: usize, plugged: bool, accent: Color32) -> Table {
+        if self.finish.is_none() {
+            self.finish = Some(Finish::default());
+            self.order(COLOR, Value::Null, Job::Read);
+        }
         if plugged && !self.asked {
             self.asked = true;
             // What is known may be old: the keyboard changes its own keys with Fn + X and Fn + Z.
@@ -386,7 +408,11 @@ impl Page {
         let open = board.inside().map_or(0.0, |inside| inside.out());
         let mut title = p.clone();
         title.multiply_opacity(1.0 - open);
-        heading(&title, sheet, SECTIONS[section].0, SECTIONS[section].1);
+        let (name, about) = SECTIONS[section];
+        match self.finish() {
+            Finish::White => heading_over(&title, sheet, name, about), // the strap passes behind it
+            _ => heading(&title, sheet, name, about),
+        }
         let dress = self.dress(ui, &p, area, &mut board, touch.pointed.filter(|_| clickable), accent);
         let shot = board.shot(dress);
         part_names(&p, area, &mut board);
@@ -552,7 +578,11 @@ impl Page {
         let mut p = p.with_clip_rect(area);
         p.multiply_opacity(1.0 - open);
 
-        let mut dress = Dress::default();
+        let finish = self.finish();
+        let mut dress = Dress {
+            finish,
+            ..Default::default()
+        };
         if let Some(known) = known {
             dress.power = self.lights.level(known);
             let lights = body.caps.iter().map(|cap| self.lights.glow(known, cap).map(as_light));
@@ -581,7 +611,8 @@ impl Page {
             if fired || self.live.calibrated.contains(&index) {
                 color(GREEN, 0.6, 0.22, 1.0);
             } else {
-                color(Color32::WHITE, 0.07 * pointed * (1.0 - on), 0.0, 0.0);
+                let lighter = if finish == Finish::White { 0.35 } else { 0.07 };
+                color(Color32::WHITE, lighter * pointed * (1.0 - on), 0.0, 0.0);
                 color(accent, 0.6 * on, 0.22 * on, on);
             }
 
@@ -589,12 +620,13 @@ impl Page {
                 continue;
             };
             dress.tagged.push(index);
-            // Over a chosen key everything is dark, because the key already has the accent color.
+            // Over a light key everything is dark. A chosen one already has the accent color.
             let changed = tag.mark == Mark::Changed;
+            let bright = on > 0.5 || finish == Finish::White;
             let pen = Pen {
-                ink: if changed || on > 0.5 { ON_ACCENT } else { TEXT },
+                ink: if changed || bright { ON_ACCENT } else { TEXT },
                 pill: (changed && on <= 0.5).then_some(accent),
-                bolt: (tag.mark == Mark::Bolt).then_some(if on > 0.5 { ON_ACCENT } else { accent }),
+                bolt: (tag.mark == Mark::Bolt).then_some(if bright { ON_ACCENT } else { accent }),
             };
             let place = |across, along| {
                 let [x, y] = board.on_top(index, across, along)?;
@@ -607,7 +639,7 @@ impl Page {
                     let plain = Pen {
                         pill: None,
                         bolt: None,
-                        ink: if on > 0.5 { ON_ACCENT } else { TEXT },
+                        ink: if bright { ON_ACCENT } else { TEXT },
                     };
                     write(&p, [left, right], &self.printed(index), plain, size * 0.27, room);
                 }

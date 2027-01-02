@@ -198,53 +198,110 @@ struct Run {
     model: usize,
     part: usize,
     looks: Range<u32>,
-    casts: bool,
     clear: bool,
 }
 
 /// Everything that the shaders read about the pieces.
 struct Looks {
     data: Vec<Look>,
-    board: Vec<Run>,
-    open: Vec<Run>,
+    /// What throws a shadow: of the keyboard, and of the open key.
+    casters: [Vec<Run>; 2],
+    /// What is seen in each tile of the picture.
+    board: Vec<Vec<Run>>,
+    open: Vec<Vec<Run>>,
     /// Where the things that bend begin.
     soft: u32,
 }
 
 impl Looks {
-    fn new(models: [Option<&Model>; 2], shot: &Shot) -> Self {
-        let mut data = Vec::with_capacity(shot.pieces.len() + 32);
-        let mut runs = |pieces: &[Piece]| {
-            let mut runs: Vec<Run> = Vec::new();
-            for piece in pieces {
-                let Some(model) = models[piece.model] else { continue };
-                let (at, clear, casts) = (data.len() as u32, piece.paint.kind == Kind::Clear, piece.paint.casts);
-                data.push(Look::new(&piece.place, model.size(piece.part), &piece.paint));
-                match runs.last_mut() {
-                    Some(run)
-                        if run.model == piece.model
-                            && model.shape_id(run.part) == model.shape_id(piece.part)
-                            && (run.casts, run.clear) == (casts, clear) =>
-                    {
-                        run.looks.end = at + 1;
-                    }
-                    _ => runs.push(Run {
-                        model: piece.model,
-                        part: piece.part,
-                        looks: at..at + 1,
-                        casts,
-                        clear,
-                    }),
-                }
-            }
-            runs
-        };
-        let (board, open) = (runs(&shot.pieces), runs(shot.open.as_ref().map_or(&[], |open| &open.pieces)));
+    fn new(models: [Option<&Model>; 2], shot: &Shot, size: [u32; 2]) -> Self {
+        let open = shot.open.as_ref().map_or(&[][..], |open| &open.pieces);
+        let mut data = Vec::with_capacity((shot.pieces.len() + open.len()) * 2);
+        let casters = [&shot.pieces, open].map(|pieces| runs(models, pieces.iter().filter(|piece| piece.paint.casts), &mut data));
+        let [board, open] = [&shot.pieces, open].map(|pieces| {
+            let seen = |piece| bounds(models, piece, &shot.camera.screen, size);
+            let seen: Vec<_> = pieces.iter().map(seen).collect();
+            let one = |corner: [u32; 2]| {
+                // Ink stands out a little, and clear plastic shows what is around it.
+                let edge = |piece: &Piece| if piece.paint.kind == Kind::Clear { 48.0 } else { 4.0 };
+                let here = pieces.iter().zip(&seen).filter(|(piece, area)| touches(area, corner, edge(piece)));
+                runs(models, here.map(|(piece, _)| piece), &mut data)
+            };
+            corners(size).map(one).collect()
+        });
         let soft = data.len() as u32;
         let still = crate::view::moved([0.0; 3]);
         data.extend(shot.soft.iter().map(|soft| Look::new(&still, 1.0, &soft.paint)));
-        Self { data, board, open, soft }
+        Self {
+            data,
+            casters,
+            board,
+            open,
+            soft,
+        }
     }
+}
+
+/// Joins equal shapes, and leaves how they look at the end of `data`.
+fn runs<'a>(models: [Option<&Model>; 2], pieces: impl Iterator<Item = &'a Piece>, data: &mut Vec<Look>) -> Vec<Run> {
+    let mut runs: Vec<Run> = Vec::new();
+    for piece in pieces {
+        let Some(model) = models[piece.model] else { continue };
+        let (at, clear) = (data.len() as u32, piece.paint.kind == Kind::Clear);
+        data.push(Look::new(&piece.place, model.size(piece.part), &piece.paint));
+        match runs.last_mut() {
+            Some(run) if run.model == piece.model && model.shape_id(run.part) == model.shape_id(piece.part) && run.clear == clear => {
+                run.looks.end = at + 1;
+            }
+            _ => runs.push(Run {
+                model: piece.model,
+                part: piece.part,
+                looks: at..at + 1,
+                clear,
+            }),
+        }
+    }
+    runs
+}
+
+/// Where each tile of the picture starts.
+fn corners([width, height]: [u32; 2]) -> impl Iterator<Item = [u32; 2]> {
+    let rows = (0..height).step_by(PIECE[1] as usize);
+    rows.flat_map(move |y| (0..width).step_by(PIECE[0] as usize).map(move |x| [x, y]))
+}
+
+/// The smallest and the largest pixel of a piece. Everywhere, if it is not all in front of the camera.
+fn bounds(models: [Option<&Model>; 2], piece: &Piece, screen: &Matrix, size: [u32; 2]) -> [[f32; 2]; 2] {
+    let (mut low, mut high) = ([f32::MAX; 2], [f32::MIN; 2]);
+    let Some(model) = models[piece.model] else {
+        return [low, high];
+    };
+    let (ends, home, scale) = (model.corners(piece.part), model.place(piece.part), model.size(piece.part));
+    let all = crate::view::mul(piece.place, *screen);
+    for corner in 0..8 {
+        let at = std::array::from_fn(|k| (ends[corner >> k & 1][k] - home[k]) / scale);
+        let [x, y, _, w] = crate::view::transform(at, &all);
+        if w < 0.1 {
+            return [[f32::MIN; 2], [f32::MAX; 2]];
+        }
+        for (k, share) in [0.5 + x / w * 0.5, 0.5 - y / w * 0.5].into_iter().enumerate() {
+            let pixel = share * size[k] as f32;
+            (low[k], high[k]) = (low[k].min(pixel), high[k].max(pixel));
+        }
+    }
+    [low, high]
+}
+
+fn touches([low, high]: &[[f32; 2]; 2], corner: [u32; 2], edge: f32) -> bool {
+    (0..2).all(|k| high[k] + edge >= corner[k] as f32 && low[k] - edge <= (corner[k] + PIECE[k]) as f32)
+}
+
+/// Nothing that throws a shadow moved.
+fn same_shadow(a: &Shot, b: &Shot) -> bool {
+    let pieces = |(a, b): (&Piece, &Piece)| a.part == b.part && a.place == b.place;
+    a.pieces.len() == b.pieces.len()
+        && a.pieces.iter().zip(&b.pieces).all(pieces)
+        && a.points.iter().map(|point| point.at).eq(b.points.iter().map(|point| point.at))
 }
 
 struct Shaders {
@@ -320,7 +377,6 @@ fn still(
         ArraySize: 1,
         Format: format,
         SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
-        Usage: D3D11_USAGE_IMMUTABLE,
         BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
         ..Default::default()
     };
@@ -405,26 +461,30 @@ fn spread(leds: &[Led]) -> Vec<u8> {
         for (dx, power) in copies {
             let x = (led.at[0] + dx) * scale + wide as f32 / 2.0;
             let y = led.at[1] * scale + deep as f32 / 2.0;
-            let span = |middle: f32, end: usize| (middle - far).max(0.0) as usize..((middle + far).ceil().max(0.0) as usize).min(end);
-            for row in span(y, deep) {
-                for column in span(x, wide) {
-                    let away = (column as f32 + 0.5 - x).hypot(row as f32 + 0.5 - y) / far;
-                    let strength = match away {
-                        a if a < 0.45 => 1.0 - 0.38 * a / 0.45,
-                        a if a < 1.0 => 0.62 * (1.0 - a) / 0.55,
-                        _ => continue,
-                    };
-                    for (sum, color) in light[row * wide + column].iter_mut().zip(color) {
-                        *sum += color * strength * power;
+            let span =
+                |middle: f32, far: f32, end: usize| (middle - far).max(0.0) as usize..((middle + far).ceil().max(0.0) as usize).min(end);
+            for row in span(y, far, deep) {
+                let up = (row as f32 + 0.5 - y).powi(2);
+                let columns = span(x, (far * far - up).max(0.0).sqrt(), wide);
+                let first = columns.start as f32 + 0.5 - x;
+                for (i, sums) in light[row * wide..][columns].iter_mut().enumerate() {
+                    let away = ((first + i as f32).powi(2) + up).sqrt() / far;
+                    // Bright in the middle, and then down to nothing.
+                    let strength = (1.0 - 0.38 / 0.45 * away).min(0.62 / 0.55 * (1.0 - away)).max(0.0) * power;
+                    for (sum, color) in sums.iter_mut().zip(color) {
+                        *sum += color * strength;
                     }
                 }
             }
         }
     }
-    light
-        .iter()
-        .flat_map(|[r, g, b]| [*r, *g, *b, 1.0].map(|c| (c.min(1.0) * 255.0).round() as u8))
-        .collect()
+    let mut bytes = vec![255; light.len() * 4];
+    for (texel, sums) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(&light) {
+        for (byte, sum) in texel.iter_mut().zip(sums) {
+            *byte = (sum * 255.0 + 0.5) as u8; // stops at 255
+        }
+    }
+    bytes
 }
 
 impl Desk {
@@ -541,7 +601,7 @@ impl Desk {
         }
         if self.drawn.as_ref().is_none_or(|drawn| !Rc::ptr_eq(drawn, shot)) {
             self.prepare(models, shot, size)?;
-            let looks = Looks::new(models, shot);
+            let looks = Looks::new(models, shot, size);
             self.looks = changing(&self.device, &self.context, self.looks.take(), &looks.data)?;
             self.points = changing(&self.device, &self.context, self.points.take(), &shot.points)?;
             self.draw(models, shot, &looks, size);
@@ -554,8 +614,17 @@ impl Desk {
     fn prepare(&mut self, models: [Option<&Model>; 2], shot: &Shot, size: [u32; 2]) -> Result<()> {
         if self.leds.as_ref().is_none_or(|(known, _)| *known != shot.leds) {
             let side = LED_AREA.map(|side| side * LED_SCALE);
-            let light = still(&self.device, side, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, 4, &[spread(&shot.leds)])?;
-            self.leds = Some((shot.leds.clone(), light));
+            let light = spread(&shot.leds);
+            let view = match self.leds.take() {
+                Some((_, view)) => unsafe {
+                    let map = view.GetResource()?;
+                    self.context
+                        .UpdateSubresource(&map, 0, None, light.as_ptr().cast(), side[0] as u32 * 4, 0);
+                    view
+                },
+                None => still(&self.device, side, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, 4, &[light])?,
+            };
+            self.leds = Some((shot.leds.clone(), view));
         }
         if shot.open.is_none() {
             (self.open, self.data[1]) = (None, None);
@@ -596,9 +665,11 @@ impl Desk {
             context.RSSetState(&self.solid);
             context.PSSetSamplers(0, Some(&self.samplers));
 
-            self.cast(&self.frame, &self.shadow.0);
-            self.shapes(models, &looks.board, |run| run.casts);
-            self.bends(shot, looks, &shaders.soft_caster, |soft| soft.paint.casts);
+            if self.drawn.as_ref().is_none_or(|drawn| !same_shadow(drawn, shot)) {
+                self.cast(&self.frame, &self.shadow.0);
+                self.shapes(models, &looks.casters[0], |_| true);
+                self.bends(shot, looks, &shaders.soft_caster, |soft| soft.paint.casts);
+            }
             if let (Some(open), Some((shadow, _))) = (&shot.open, &self.open) {
                 let from = |at: Vec3| -> Vec3 { std::array::from_fn(|k| (0..3).map(|axis| camera.axes[axis][k] * at[axis]).sum::<f32>()) };
                 let (key, rim) = (from(KEY_SUN), from(KEY_RIM));
@@ -623,43 +694,49 @@ impl Desk {
                 };
                 self.write(&self.open_frame, &frame);
                 self.cast(&self.open_frame, &shadow.0);
-                self.shapes(models, &looks.open, |_| true);
+                self.shapes(models, &looks.casters[1], |_| true);
             }
 
             // What is seen through the clear pieces: the others, over light grey.
             if let Some((shadow, behind)) = &self.open {
-                self.tiles(size, behind, || {
+                let needed = |tile: usize| looks.open[tile].iter().any(|run| run.clear);
+                self.tiles(size, behind, needed, |tile| {
                     context.ClearRenderTargetView(&self.easel.paint, &[BEHIND; 4]);
                     self.scene(&self.open_frame, &shadow.1);
-                    self.pile(models, looks);
+                    self.pile(models, &looks.open[tile]);
                 });
             }
-            self.tiles(size, target, || {
-                self.scene(&self.frame, &self.shadow.1);
-                context.VSSetShader(&shaders.part, None);
-                context.PSSetShader(&shaders.paint, None);
-                self.shapes(models, &looks.board, |_| true);
-                self.bends(shot, looks, &shaders.soft, |soft| soft.paint.kind != Kind::Cord);
-                context.OMSetBlendState(&self.over, None, u32::MAX);
-                self.corners(&shaders.ground, &shaders.paint_ground, 4);
-                context.PSSetShader(&shaders.paint, None);
-                self.bends(shot, looks, &shaders.soft, |soft| soft.paint.kind == Kind::Cord);
-                if let Some((shadow, behind)) = &self.open {
-                    self.scene(&self.open_frame, &shadow.1);
-                    context.OMSetDepthStencilState(&self.free, 0);
-                    self.corners(&shaders.whole, &shaders.paint_veil, 3);
-                    self.pile(models, looks);
-                    context.PSSetShaderResources(3, Some(&[Some(behind.picture.clone())]));
-                    context.PSSetShader(&shaders.paint_clear, None);
-                    self.shapes(models, &looks.open, |run| run.clear);
-                }
-            });
+            self.tiles(
+                size,
+                target,
+                |_| true,
+                |tile| {
+                    self.scene(&self.frame, &self.shadow.1);
+                    context.VSSetShader(&shaders.part, None);
+                    context.PSSetShader(&shaders.paint, None);
+                    self.shapes(models, &looks.board[tile], |_| true);
+                    self.bends(shot, looks, &shaders.soft, |soft| soft.paint.kind != Kind::Cord);
+                    context.OMSetBlendState(&self.over, None, u32::MAX);
+                    self.corners(&shaders.ground, &shaders.paint_ground, 4);
+                    context.PSSetShader(&shaders.paint, None);
+                    self.bends(shot, looks, &shaders.soft, |soft| soft.paint.kind == Kind::Cord);
+                    if let Some((shadow, behind)) = &self.open {
+                        self.scene(&self.open_frame, &shadow.1);
+                        context.OMSetDepthStencilState(&self.free, 0);
+                        self.corners(&shaders.whole, &shaders.paint_veil, 3);
+                        self.pile(models, &looks.open[tile]);
+                        context.PSSetShaderResources(3, Some(&[Some(behind.picture.clone())]));
+                        context.PSSetShader(&shaders.paint_clear, None);
+                        self.shapes(models, &looks.open[tile], |run| run.clear);
+                    }
+                },
+            );
             context.ClearState();
         }
     }
 
     /// The solid pieces of the open key, in front of everything.
-    unsafe fn pile(&self, models: [Option<&Model>; 2], looks: &Looks) {
+    unsafe fn pile(&self, models: [Option<&Model>; 2], runs: &[Run]) {
         unsafe {
             self.context.OMSetBlendState(None, None, u32::MAX);
             self.context.OMSetDepthStencilState(None, 0);
@@ -667,7 +744,7 @@ impl Desk {
             self.context.VSSetShader(&self.shaders.part, None);
             self.context.PSSetShader(&self.shaders.paint, None);
         }
-        self.shapes(models, &looks.open, |run| !run.clear);
+        self.shapes(models, runs, |run| !run.clear);
     }
 
     /// The next shapes go to a shadow map.
@@ -697,34 +774,32 @@ impl Desk {
         }
     }
 
-    /// Paints the picture piece by piece.
-    unsafe fn tiles(&self, size: [u32; 2], target: &Target, paint: impl Fn()) {
+    /// Paints the picture piece by piece, leaving as they are the ones nobody needs.
+    unsafe fn tiles(&self, size: [u32; 2], target: &Target, needed: impl Fn(usize) -> bool, paint: impl Fn(usize)) {
         let (context, easel) = (&self.context, &self.easel);
         let [width, height] = size;
-        for y in (0..height).step_by(PIECE[1] as usize) {
-            for x in (0..width).step_by(PIECE[0] as usize) {
-                let tile = Tile {
-                    size: size.map(|side| side as f32),
-                    corner: [x as f32, y as f32],
+        for (index, [x, y]) in corners(size).enumerate().filter(|(index, _)| needed(*index)) {
+            let tile = Tile {
+                size: size.map(|side| side as f32),
+                corner: [x as f32, y as f32],
+            };
+            unsafe {
+                self.write(&self.tile, &tile);
+                context.OMSetRenderTargets(Some(&[Some(easel.paint.clone())]), &easel.depth);
+                context.OMSetBlendState(None, None, u32::MAX);
+                context.OMSetDepthStencilState(None, 0);
+                context.ClearRenderTargetView(&easel.paint, &[0.0; 4]);
+                context.ClearDepthStencilView(&easel.depth, D3D11_CLEAR_DEPTH.0, 1.0, 0);
+                context.RSSetViewports(Some(&[area(size, [x, y])]));
+                paint(index);
+                context.ResolveSubresource(&easel.flat, 0, &easel.smooth, 0, COLOR);
+                let piece = D3D11_BOX {
+                    right: PIECE[0].min(width - x),
+                    bottom: PIECE[1].min(height - y),
+                    back: 1,
+                    ..Default::default()
                 };
-                unsafe {
-                    self.write(&self.tile, &tile);
-                    context.OMSetRenderTargets(Some(&[Some(easel.paint.clone())]), &easel.depth);
-                    context.OMSetBlendState(None, None, u32::MAX);
-                    context.OMSetDepthStencilState(None, 0);
-                    context.ClearRenderTargetView(&easel.paint, &[0.0; 4]);
-                    context.ClearDepthStencilView(&easel.depth, D3D11_CLEAR_DEPTH.0, 1.0, 0);
-                    context.RSSetViewports(Some(&[area(size, [x, y])]));
-                    paint();
-                    context.ResolveSubresource(&easel.flat, 0, &easel.smooth, 0, COLOR);
-                    let piece = D3D11_BOX {
-                        right: PIECE[0].min(width - x),
-                        bottom: PIECE[1].min(height - y),
-                        back: 1,
-                        ..Default::default()
-                    };
-                    context.CopySubresourceRegion(&target.texture, 0, x, y, 0, &easel.flat, 0, Some(&piece));
-                }
+                context.CopySubresourceRegion(&target.texture, 0, x, y, 0, &easel.flat, 0, Some(&piece));
             }
         }
     }

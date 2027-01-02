@@ -5,8 +5,9 @@ pub mod controller;
 pub mod device;
 
 use std::collections::BTreeMap;
-use std::fmt;
-use std::sync::Arc;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::{fmt, fs};
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -42,16 +43,54 @@ impl fmt::Display for Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
+/// The ones it is sold in.
+pub const COLORS: [&str; 3] = ["black", "white", "grey"];
+
 /// The keyboard page's backend.
 pub struct Panel {
     controller: Controller,
+    /// The color of the person's keyboard, which it does not tell, and where it is saved.
+    color: Mutex<&'static str>,
+    notes: PathBuf,
 }
 
 impl Panel {
     pub fn new() -> Self {
+        let controller = Controller::new(Arc::new(Keyboard::new()), data_dir().join("keyboard-backups"));
+        Self::with(controller, data_dir().join("keyboard.json"))
+    }
+
+    pub fn with(controller: Controller, notes: PathBuf) -> Self {
+        let saved: Value = fs::read(&notes)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+        let color = COLORS.into_iter().find(|name| saved["color"] == *name).unwrap_or(COLORS[0]);
         Self {
-            controller: Controller::new(Arc::new(Keyboard::new()), data_dir().join("keyboard-backups")),
+            controller,
+            color: Mutex::new(color),
+            notes,
         }
+    }
+
+    pub fn color(&self) -> &'static str {
+        *self.color.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn set_color(&self, body: &[u8]) -> Result<Value> {
+        let asked = parse::<Value>(body)?;
+        let Some(color) = COLORS.into_iter().find(|name| asked["color"] == *name) else {
+            return Err(Error::Invalid("cor desconhecida".into()));
+        };
+        let fail = |e: std::io::Error| Error::Invalid(format!("não consegui salvar: {e}"));
+        if let Some(folder) = self.notes.parent() {
+            fs::create_dir_all(folder).map_err(fail)?;
+        }
+        let temp = self.notes.with_extension("tmp");
+        fs::write(&temp, json!({ "color": color }).to_string()).map_err(fail)?;
+        fs::rename(temp, &self.notes).map_err(fail)?;
+        *self.color.lock().unwrap_or_else(PoisonError::into_inner) = color;
+        Ok(json!({ "color": color }))
     }
 }
 
@@ -120,6 +159,8 @@ impl Module for Panel {
         let result = match (method, path) {
             ("GET", "api/state") => self.controller.state(),
             ("GET", "api/live") => Ok(self.controller.live()),
+            ("GET", "api/color") => Ok(json!({ "color": self.color() })),
+            ("POST", "api/color") => self.set_color(body),
             (
                 "POST",
                 "api/live" | "api/key" | "api/travel" | "api/settings" | "api/colors" | "api/advanced" | "api/macros" | "api/reset"

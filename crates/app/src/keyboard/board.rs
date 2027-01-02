@@ -47,9 +47,56 @@ const VIEWS: [[f64; 3]; 7] = [
 ];
 pub const LIVE: usize = 6;
 
-/// How many times the light from under the keys fades up their sides, and how much of it they take.
-const REACH: f32 = 5.0;
-const CAP_LIGHT: f32 = 0.16;
+/// The colors the keyboard is sold in, in the order of `umbra_keyboard::COLORS`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Finish {
+    #[default]
+    Black,
+    White,
+    Grey,
+}
+
+/// The grey one mixes grey keycaps with black ones.
+fn is_grey(index: usize) -> bool {
+    matches!(index, 1..=4 | 9..=12 | 16..=27 | 31..=41 | 47..=56 | 66)
+}
+
+impl Finish {
+    pub const ALL: [(Self, &str); 3] = [(Self::Black, "Preto"), (Self::White, "Branco"), (Self::Grey, "Cinza")];
+
+    /// How many times the light from under the keys fades up their sides, and how much of it they take.
+    fn cap_light(self) -> (f32, f32) {
+        if self == Self::White { (2.3, 1.1) } else { (5.0, 0.16) }
+    }
+
+    /// How much light comes out of the letters.
+    pub fn letters(self) -> f32 {
+        if self == Self::White { 0.75 } else { 0.9 }
+    }
+
+    /// The color of a material that is not the same in all of them. `key` is the one it belongs to.
+    pub fn color(self, material: &str, key: Option<usize>) -> Option<Vec3> {
+        let grey = self == Self::Grey && key.is_some_and(is_grey);
+        let [black, white] = match material {
+            "cap" if grey => [0x67676A; 2],
+            "legend" if grey => [0xA5A5A8; 2],
+            "print" if grey && key == Some(66) => [0x161618; 2],
+            "case" => [0x101012, 0xD9D6D0],
+            "cap" => [0x161618, 0xDCDAD6],
+            "foot" => [0x131315, 0xD6D3CC],
+            "rubber" => [0x0D0D0E, 0xCFCCC5],
+            "clip" => [0x161617, 0xD4D3D1],
+            "strap" => [0x131314, 0xD0D2D8],
+            "cable" => [0x101011, 0xD6D6D6],
+            "legend" => [0x77787C, 0x85868A],
+            "print" => [0xA9ABAF, 0x2B2C2F],
+            "strap_logo" => [0x8B8C90, 0x55565B],
+            _ => return None,
+        };
+        Some(light(if self == Self::White { white } else { black }))
+    }
+}
+
 /// Keeps thin ink over what is under it.
 const INK: f32 = 0.012;
 
@@ -70,21 +117,9 @@ pub fn light(color: u32) -> Vec3 {
 }
 
 /// How a part of the keyboard looks with its own lights off.
-pub fn painted(model: &Model, part: usize) -> Paint {
+pub fn painted(model: &Model, part: usize, finish: Finish, key: Option<usize>) -> Paint {
     let (name, color, roughness, metal) = model.material(part);
-    // The colors of the black one.
-    let color = match name {
-        "case" => light(0x101012),
-        "cap" => light(0x161618),
-        "foot" => light(0x131315),
-        "rubber" => light(0x0D0D0E),
-        "clip" => light(0x161617),
-        "cable" => light(0x101011),
-        "legend" => light(0x77787C),
-        "print" => light(0xA9ABAF),
-        "strap_logo" => light(0x8B8C90),
-        _ => color,
-    };
+    let color = finish.color(name, key).unwrap_or(color);
     // How much light of the LEDs it takes, and how much of the other lights gets there.
     let (spill, shade) = match name {
         "plate" => ([1.35; 3], 0.3),
@@ -167,6 +202,8 @@ enum Mover {
     Spring(usize),
     /// Stays, but leaves with the key when it is opened.
     Switch(usize),
+    /// What is written on the label of one of the colors.
+    Code(Finish),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -181,7 +218,7 @@ pub struct Body {
     pub model: Rc<Model>,
     pub caps: Vec<Cap>,
     /// The front ones first, so what they hide is not painted, and equal shapes together.
-    parts: Vec<(usize, Mover, Paint)>,
+    parts: Vec<(usize, Mover)>,
     /// What the pointer finds in each part, if it stops there.
     found: Vec<Option<Found>>,
     /// Where the springs stand.
@@ -222,6 +259,12 @@ impl Body {
             .collect();
 
         let mover = |name: &str| {
+            match name {
+                "label_code_BL01" => return Mover::Code(Finish::Black),
+                "label_code_WH01" => return Mover::Code(Finish::White),
+                "label_code_CL01" => return Mover::Code(Finish::Grey),
+                _ => {}
+            }
             let (kind, number) = name.split_once('_').unwrap_or((name, ""));
             let number = number.split('_').next().and_then(|number| number.parse().ok());
             let key = number.and_then(|number: usize| caps.iter().position(|cap| cap.index == number));
@@ -238,25 +281,26 @@ impl Body {
             }
         };
         let mut parts: Vec<_> = (0..model.count())
-            .map(|part| (part, mover(model.name(part)), painted(&model, part)))
-            // The label is the one of the black keyboard, and the drawing on the strap bends.
-            .filter(|(part, ..)| !["label_code_WH01", "label_code_CL01", "strap_logo"].contains(&model.name(*part)))
+            // The drawing on the strap bends.
+            .filter(|part| model.name(*part) != "strap_logo")
+            .map(|part| (part, mover(model.name(part))))
             .collect();
-        parts.sort_by_key(|(part, mover, paint)| {
+        let case = |part: usize| model.material(part).0 == "case";
+        parts.sort_by_key(|(part, mover)| {
             let front = match mover {
                 Mover::Key(_) => 0,
                 Mover::Legend(_) | Mover::Print(_) => 1,
-                _ if paint.kind == Kind::Case => 2,
+                _ if case(*part) => 2,
                 _ => 3,
             };
             (front, model.shape_id(*part))
         });
         let mut found = vec![None; model.count()];
-        for (part, mover, paint) in &parts {
+        for (part, mover) in &parts {
             found[*part] = match mover {
                 Mover::Key(key) => Some(Found::Key(*key)),
                 Mover::Clip => Some(Found::Strap),
-                _ if paint.kind == Kind::Case => Some(Found::Case),
+                _ if case(*part) => Some(Found::Case),
                 _ => None,
             };
         }
@@ -289,6 +333,20 @@ impl Body {
             logo,
             model,
         }
+    }
+}
+
+impl Body {
+    /// How each part looks, in the order of the list of parts.
+    fn paints(&self, finish: Finish) -> Vec<Paint> {
+        let paint = |(part, mover): &(usize, Mover)| {
+            let key = match mover {
+                Mover::Key(key) | Mover::Legend(key) | Mover::Print(key) => Some(self.caps[*key].index),
+                _ => None,
+            };
+            painted(&self.model, *part, finish, key)
+        };
+        self.parts.iter().map(paint).collect()
     }
 }
 
@@ -328,6 +386,7 @@ pub struct Tint {
 /// How the page wants the keyboard.
 #[derive(Clone, Default, PartialEq)]
 pub struct Dress {
+    pub finish: Finish,
     pub tints: Vec<Tint>,
     /// The light under each key, in the order of the list of keys. Empty is off.
     pub lights: Vec<Option<Vec3>>,
@@ -340,6 +399,7 @@ pub struct Dress {
 
 pub struct Board {
     body: Rc<Body>,
+    paints: (Finish, Vec<Paint>),
     frame: Frame,
     lift: Spring,
     yaw: Spring,
@@ -396,6 +456,7 @@ impl Board {
         let frame = stood(lift, yaw, pitch);
         let mut board = Self {
             keys: vec![Key::default(); body.caps.len()],
+            paints: Default::default(),
             body,
             frame,
             lift: at(lift),
@@ -808,12 +869,16 @@ impl Board {
         };
         let clip = turned([0.0, 0.0, self.strap.angle as f32], small(physics::BAR));
         let mut pieces = Vec::with_capacity(body.parts.len());
-        for (part, mover, paint) in &body.parts {
+        if self.paints.0 != dress.finish || self.paints.1.is_empty() {
+            self.paints = (dress.finish, body.paints(dress.finish));
+        }
+        for ((part, mover), paint) in body.parts.iter().zip(&self.paints.1) {
             let mut paint = *paint;
             let own = stand(&body.model, *part);
             let depth = |key: usize| self.keys[key].depth as f32;
             let on_board = match *mover {
-                Mover::Board => own,
+                Mover::Code(finish) if finish != dress.finish => continue,
+                Mover::Board | Mover::Code(_) => own,
                 Mover::Clip => mul(own, clip),
                 Mover::Key(key) | Mover::Legend(key) | Mover::Print(key) | Mover::Stem(key) | Mover::Spring(key) | Mover::Switch(key)
                     if taken == Some(key) =>
@@ -841,7 +906,7 @@ impl Board {
                         }
                         Mover::Legend(_) if dress.named.contains(&cap.index) => continue,
                         Mover::Print(_) if dress.tagged.contains(&cap.index) => continue,
-                        Mover::Legend(_) => paint.glow = lit(key).map(|c| c * 0.9),
+                        Mover::Legend(_) => paint.glow = lit(key).map(|c| c * dress.finish.letters()),
                         _ => {}
                     }
                     if !matches!(mover, Mover::Key(_)) {
@@ -880,21 +945,22 @@ impl Board {
         let open = self.inside.as_mut().map(|(inside, inner)| {
             let light = taken.map_or([0.0; 3], lit);
             let models = (&*body.model, &**inner);
-            let (open, names) = inside.open(models, &self.frame, &self.camera, (zoom, self.aspect), light);
+            let (open, names) = inside.open(models, &self.frame, &self.camera, (zoom, self.aspect), light, dress.finish);
             self.names = names;
             open
         });
         let lift = self.lift.at as f32;
+        let (reach, cap_light) = dress.finish.cap_light();
         let shot = Rc::new(Shot {
             camera: self.camera.clone(),
             board: inverse(&self.frame),
             pieces,
             points: self.points(),
-            soft: self.soft(),
+            soft: self.soft(dress.finish),
             power: if leds.is_empty() { 0.0 } else { 0.25 + 0.75 * dress.power },
             leds: Rc::new(leds),
-            reach: REACH,
-            cap_light: CAP_LIGHT,
+            reach,
+            cap_light,
             contact: [1.0 / (1.0 + (lift * 0.45).powi(2)), 1.0 + lift * 0.03, self.yaw.at as f32],
             open,
         });
@@ -907,7 +973,8 @@ impl Board {
         self.inside.as_ref().map(|(_, inner)| inner.clone())
     }
 
-    fn soft(&self) -> Vec<Soft> {
+    fn soft(&self, finish: Finish) -> Vec<Soft> {
+        let color = |material| finish.color(material, None).expect("in the list");
         let plain = Paint {
             kind: Kind::Plain,
             color: [0.0; 3],
@@ -922,18 +989,20 @@ impl Board {
         };
         let cloth = Paint {
             kind: Kind::Cloth,
-            color: light(0x131314),
+            color: color("strap"),
             roughness: 0.62,
             relief: 0.006,
+            // The soft edge of its threads.
+            spill: light(if finish == Finish::White { 0xFFFFFF } else { 0x1E1E20 }).map(|c| c * 0.5),
             ..plain
         };
         let cord = Paint {
             kind: Kind::Cord,
-            color: light(0x101011),
+            color: color("cable"),
             ..plain
         };
         let logo = Paint {
-            color: light(0x8B8C90),
+            color: color("strap_logo"),
             roughness: 0.5,
             lift: INK,
             casts: false,
@@ -1074,7 +1143,7 @@ mod tests {
     fn the_whole_model_is_drawn() {
         let body = Body::new();
         assert_eq!((body.caps.len(), body.model.count()), (69, 489));
-        assert_eq!(body.parts.len(), 489 - 3); // two labels of other colors, and the drawing that bends
+        assert_eq!(body.parts.len(), 489 - 1); // the drawing that bends
         for name in [
             "switch_17",
             "stem_17",

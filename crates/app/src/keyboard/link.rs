@@ -16,6 +16,7 @@ use crate::devices::Order;
 
 pub const STATE: &str = "api/state";
 pub const LIVE: &str = "api/live";
+pub const COLOR: &str = "api/color";
 
 /// Everything the keyboard keeps. The lists have one entry for each key, by its position.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -69,6 +70,8 @@ pub struct Live {
 pub struct Answer {
     /// `None` when there is nothing new to know.
     pub result: Result<Option<Arc<Known>>, String>,
+    /// The one in `umbra_keyboard::COLORS` the person chose.
+    pub color: &'static str,
 }
 
 /// Several messages of the keyboard become one picture.
@@ -121,6 +124,9 @@ fn ask(panel: &Panel, order: &Order) -> Result<Option<Arc<Known>>, String> {
         }
         return read(panel.handle("GET", STATE, &[]).body);
     }
+    if order.path == COLOR && order.body.is_null() {
+        return Ok(None); // it goes in every answer
+    }
     let reply = panel.handle("POST", order.path, order.body.to_string().as_bytes());
     match reply.status {
         200 => read(reply.body),
@@ -134,7 +140,8 @@ pub fn serve(orders: Receiver<Order>, tell: impl Fn(Event) + Clone + Send + 'sta
     for order in orders {
         let panel = panel.get_or_insert_with(|| start(tell.clone()));
         let result = ask(panel, &order);
-        tell(Event::Keyboard(Box::new(Answer { result })));
+        let color = panel.color();
+        tell(Event::Keyboard(Box::new(Answer { result, color })));
     }
 }
 
@@ -209,7 +216,7 @@ pub mod tests {
         ]);
         let controller = Controller::with_data(Arc::new(Fake), std::path::PathBuf::new(), info, data);
         let result = read(controller.state().unwrap());
-        Answer { result }
+        Answer { result, color: "black" }
     }
 
     #[test]

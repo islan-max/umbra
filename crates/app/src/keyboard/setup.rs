@@ -1,8 +1,10 @@
 //! General options, copies of everything, and what the keyboard is.
 use egui::{Rect, Ui};
 use serde_json::json;
+use umbra_keyboard::COLORS;
 
-use super::link::Known;
+use super::board::Finish;
+use super::link::{COLOR, Known};
 use super::travel::number;
 use super::{Job, Page, THIRD, columns};
 use crate::widgets::*;
@@ -34,6 +36,13 @@ impl Page {
             if locked != self.lights.now.winlock {
                 self.lights.now.winlock = locked;
                 self.set("winlock", locked);
+            }
+            ui.add_space(6.0);
+            group(ui, "Cor do meu teclado");
+            let now = self.finish();
+            if let Some(i) = segments(ui, &Finish::ALL.map(|(_, name)| name), |i| Finish::ALL[i].0 == now) {
+                self.finish = Some(Finish::ALL[i].0);
+                self.order(COLOR, json!({ "color": COLORS[i] }), Job::Color);
             }
         });
         block(ui, second, "copies", |ui| {

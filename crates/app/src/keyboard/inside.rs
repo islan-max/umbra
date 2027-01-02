@@ -3,7 +3,7 @@ use umbra_gfx::desk::{Kind, Open, Paint, Piece, Spot};
 use umbra_gfx::view::{Matrix, mul, transform};
 use umbra_gfx::{Camera, Model};
 
-use super::board::{Cap, painted, small, stand};
+use super::board::{Cap, Finish, painted, small, stand};
 use super::physics::{At, Frame, STEP, Spring, add, cross, dot, unit};
 
 /// From the keycap down: piece, name, the space after it, and if the name goes above the pile.
@@ -305,6 +305,7 @@ impl Inside {
         camera: &Camera,
         (zoom, aspect): (f32, f32),
         light: [f32; 3],
+        finish: Finish,
     ) -> (Open, Vec<Name>) {
         let far = self.fit(Camera::tall(zoom) as f64, aspect as f64, self.distance.unwrap_or(16.0));
         let distance = self.distance.map_or(far, |now| now + (far - now) * 0.12); // follows it as it turns
@@ -347,10 +348,10 @@ impl Inside {
                         ..plain(model, *part)
                     },
                     "legend" => Paint {
-                        glow: light.map(|c| c * 0.9),
-                        ..painted(model, *part)
+                        glow: light.map(|c| c * finish.letters()),
+                        ..painted(model, *part, finish, Some(self.key))
                     },
-                    "cap" | "print" => painted(model, *part),
+                    "cap" | "print" => painted(model, *part, finish, Some(self.key)),
                     _ => plain(model, *part),
                 };
                 pieces.push(Piece {
@@ -425,7 +426,7 @@ fn plain(model: &Model, part: usize) -> Paint {
         shade: 1.0,
         relief: 0.0,
         casts: true,
-        ..painted(model, part)
+        ..painted(model, part, Finish::default(), None)
     }
 }
 
