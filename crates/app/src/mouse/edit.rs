@@ -2,12 +2,12 @@
 use egui::{Align2, CornerRadius, Rect, Ui, pos2, vec2};
 use serde_json::{Value, json};
 
-use super::macros::macro_of;
 use super::sensor::Meter;
-use super::settings::{Button, Macro, Settings};
+use super::settings::{Button, Settings};
 use crate::devices::{Answer, Device, EXPORT, IMPORT, Light, News, Order};
 use crate::dialog::{self, Notice, Question};
-use crate::steps::{Holding, Listen, Press, Recorder};
+use crate::steps::{Holding, Listen, Press};
+use crate::studio::Studio;
 use crate::theme::*;
 use crate::widgets::{Kind, button_in};
 
@@ -20,13 +20,17 @@ pub enum Group {
     Macros,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub enum Then {
     SelectProfile(usize),
     CreateProfile,
     RenameProfile,
     DeleteProfile,
-    DeleteMacro,
+    DeleteMacro(String),
+    /// Closes the macro without saving it.
+    LeaveMacro,
+    /// And the program too.
+    Close,
 }
 
 #[derive(Default)]
@@ -34,16 +38,17 @@ pub struct Edit {
     pub draft: Settings,
     /// The draft came from what is saved. Before that, nothing can be changed.
     pub loaded: bool,
+    /// The one open in the menu.
+    pub section: usize,
     pub group: Option<Group>,
-    /// The macro on the screen.
-    pub chosen: Option<String>,
-    /// The list of keys to add to the macro is open.
-    pub picking: bool,
+    /// The macro being made or changed, and which one it is.
+    pub studio: Option<(String, Studio)>,
+    /// The buttons of the macro under the pointer, in the list.
+    pub pointed: Vec<usize>,
     /// The DPI stage whose color is being chosen.
     pub coloring: Option<usize>,
     pub listen: Listen,
     held: Holding,
-    pub recorder: Recorder,
     pub meter: Meter,
     pub question: Option<Question<Then>>,
     /// The mouse is receiving the settings.
@@ -53,6 +58,8 @@ pub struct Edit {
     pub orders: Vec<Order>,
     /// The section to open next.
     pub go: Option<usize>,
+    /// The person wants to close the program, even with a macro that is not saved.
+    pub close: bool,
 }
 
 impl Edit {
@@ -81,13 +88,13 @@ impl Edit {
 
     fn replace(&mut self, settings: Settings) {
         self.rest();
+        self.studio = None;
         self.draft = settings;
-        self.chosen = self.draft.macros.first().map(|one| one.id.clone());
     }
 
-    /// Closes what was open and stops listening to the keyboard.
+    /// Closes what was open and stops listening to the keyboard. A macro that is not saved waits for the person.
     pub fn rest(&mut self) {
-        (self.group, self.picking, self.coloring) = (None, false, None);
+        (self.group, self.coloring) = (None, None);
         self.meter.on = false;
         self.quiet();
     }
@@ -96,29 +103,34 @@ impl Edit {
         self.listen = Listen::Off;
         self.held = Holding::default();
         self.keys.clear();
+        if let Some((_, studio)) = &mut self.studio {
+            studio.stop();
+        }
     }
 
-    pub fn macro_on_screen(&mut self) -> Option<&mut Macro> {
-        macro_of(&self.chosen, &mut self.draft.macros)
+    pub fn listening(&self) -> bool {
+        self.listen != Listen::Off || self.studio.as_ref().is_some_and(|(_, studio)| studio.recording)
+    }
+
+    /// There is a macro with changes that are only on the screen.
+    pub fn macro_unsaved(&self) -> bool {
+        self.studio.as_ref().is_some_and(|(_, studio)| studio.dirty())
     }
 
     pub fn unsaved(&self, news: &News) -> bool {
-        news.mouse.saved.as_ref().is_some_and(|saved| *saved != self.draft)
+        self.macro_unsaved() || news.mouse.saved.as_ref().is_some_and(|saved| *saved != self.draft)
     }
 
     /// The keys pressed since the last picture.
     pub fn hear(&mut self, selected: Option<usize>) {
         for press in std::mem::take(&mut self.keys) {
-            match (self.listen, selected) {
-                (Listen::Macro, _) => self.record(press),
-                (Listen::Combination, Some(button)) => {
-                    if let Some((mods, key)) = self.held.hear(&press) {
-                        self.draft.buttons[button] = Button::keys(mods, key);
-                        self.quiet();
-                        return;
-                    }
-                }
-                _ => {}
+            self.record(&press);
+            if let (Listen::Combination, Some(button)) = (self.listen, selected)
+                && let Some((mods, key)) = self.held.hear(&press)
+            {
+                self.draft.buttons[button] = Button::keys(mods, key);
+                self.quiet();
+                return;
             }
         }
     }
@@ -132,10 +144,10 @@ impl Edit {
         let result = match answer.result {
             Ok(result) => result,
             Err(why) => {
-                let what = if path == "api/apply" {
-                    "Não deu para aplicar"
-                } else {
-                    "Não deu certo"
+                let what = match path {
+                    "api/apply" => "Não deu para aplicar",
+                    "api/save" => "Não deu para salvar",
+                    _ => "Não deu certo",
                 };
                 return self.say(failed(what, &why), false);
             }
@@ -143,6 +155,7 @@ impl Edit {
         match path {
             "api/apply" if result["ok"] == true => self.say("O mouse confirmou. Tudo aplicado.", true),
             "api/apply" => self.say("O mouse não respondeu. Mexa nele para acordar e tente de novo.", false),
+            "api/save" => self.say("Salvo no computador.", true),
             "api/profile" if answer.order.body["op"] != "rename" => self.load(news),
             IMPORT if !result.is_null() => {
                 self.load(news);
@@ -173,11 +186,20 @@ impl Edit {
     /// The end of the menu: what is missing in the mouse, and the button that sends it.
     pub fn footer(&mut self, ui: &mut Ui, side: Rect, news: &News) {
         let applied = news.mouse.applied.as_ref();
-        let dirty = self.loaded && applied != Some(&self.draft);
+        let dirty = self.loaded && applied.map(Settings::sent) != Some(self.draft.sent());
         let plugged = news.statuses[0].light != Light::Off;
         let area = Rect::from_min_max(pos2(side.left() + 18.0, side.top()), side.max - vec2(18.0, 14.0));
         let line = |up: f32| Rect::from_min_size(pos2(area.left(), area.bottom() - up), vec2(area.width(), 32.0));
 
+        // The macro on the screen has its own buttons.
+        if self.studio.is_some() && self.section == super::MACROS {
+            if let Some((about, color)) = self.notice.now(ui) {
+                let galley = ui.painter().layout(about.into(), text(12.5), color, area.width());
+                let corner = pos2(area.left(), area.bottom() - galley.size().y);
+                ui.painter().galley(corner, galley, color);
+            }
+            return;
+        }
         let ready = dirty && plugged && !self.busy;
         let name = if self.busy { "Enviando…" } else { "Aplicar" };
         if button_in(ui, line(32.0), name, if ready { Kind::Strong } else { Kind::Disabled }) {
@@ -185,7 +207,15 @@ impl Edit {
         }
         let undo = dirty && !self.busy && applied.is_some();
         if undo && button_in(ui, line(72.0), "Descartar", Kind::Plain) {
-            self.replace(applied.expect("checked above").clone());
+            // The macros are saved apart, and stay.
+            let macros = news.mouse.saved.as_ref().map(|saved| saved.macros.clone());
+            let mut back = applied.expect("checked above").clone();
+            for one in macros.into_iter().flatten() {
+                if !back.macros.iter().any(|known| known.id == one.id) {
+                    back.macros.push(one);
+                }
+            }
+            self.replace(back);
         }
 
         let (about, color) = match self.notice.now(ui) {
@@ -200,13 +230,13 @@ impl Edit {
     }
 
     /// The question, over everything else in the sheet.
-    pub fn ask(&mut self, ui: &mut Ui, sheet: Rect, round: CornerRadius) {
+    pub fn ask(&mut self, ui: &mut Ui, sheet: Rect, round: CornerRadius, news: &News) {
         if let Some(question) = dialog::ask(&mut self.question, ui, sheet, round) {
-            self.agreed(question);
+            self.agreed(question, news);
         }
     }
 
-    fn agreed(&mut self, question: Question<Then>) {
+    fn agreed(&mut self, question: Question<Then>, news: &News) {
         let name = question.name.unwrap_or_default().trim().to_string();
         match question.then {
             Then::SelectProfile(index) => self.select_profile(index),
@@ -216,7 +246,9 @@ impl Edit {
             },
             Then::RenameProfile => self.order("api/profile", json!({ "op": "rename", "name": name })),
             Then::DeleteProfile => self.order("api/profile", json!({ "op": "delete" })),
-            Then::DeleteMacro => self.delete_macro(),
+            Then::DeleteMacro(id) => self.delete_macro(&id, news),
+            Then::LeaveMacro => self.studio = None,
+            Then::Close => self.close = true,
         }
     }
 }

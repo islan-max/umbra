@@ -68,6 +68,15 @@ impl Settings {
         self.macros.iter().find(|one| Some(&one.id) == button.id.as_ref())
     }
 
+    /// What reaches the mouse: a macro that no button plays stays in the computer, and so do the names.
+    pub fn sent(&self) -> Self {
+        let mut sent = self.clone();
+        sent.macros.retain(|one| self.buttons.iter().any(|button| button.plays(&one.id)));
+        sent.macros.sort_by(|a, b| a.id.cmp(&b.id));
+        sent.macros.iter_mut().for_each(|one| one.name.clear());
+        sent
+    }
+
     /// Why the mouse could not take these settings.
     pub fn problem(&self) -> Option<String> {
         if !self.buttons.iter().any(|button| button.action == "left") {
@@ -104,6 +113,10 @@ impl Button {
         }
     }
 
+    pub fn plays(&self, id: &str) -> bool {
+        self.action == "macro" && self.id.as_deref() == Some(id)
+    }
+
     pub fn of_macro(id: &str) -> Self {
         Self {
             id: Some(id.into()),
@@ -115,8 +128,12 @@ impl Button {
 impl Macro {
     /// How much of the memory of the mouse it takes: long pauses take twice as much.
     pub fn bytes(&self) -> usize {
-        self.events.iter().map(|step| if step.delay > 127 { 4 } else { 2 }).sum()
+        bytes(&self.events)
     }
+}
+
+pub fn bytes(events: &[Step]) -> usize {
+    events.iter().map(|step| if step.delay > 127 { 4 } else { 2 }).sum()
 }
 
 /// Where a DPI is on the slider, which has finer steps up to 10000.

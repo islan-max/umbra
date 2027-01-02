@@ -126,6 +126,13 @@ impl Store {
         &self.data.profiles[self.data.active]
     }
 
+    /// Saves to the current profile. The mouse only gets it when something is applied.
+    pub fn keep(&mut self, settings: Value) -> Result<()> {
+        reports(&settings)?; // what is saved can always be sent later
+        self.data.profiles[self.data.active].settings = settings;
+        self.save()
+    }
+
     pub fn profile_action(&mut self, op: &str, index: Option<usize>, name: Option<&str>, settings: Option<Value>) -> Result<()> {
         let name = name.filter(|n| !n.is_empty()).map(|n| n.chars().take(40).collect::<String>());
         let data = &mut self.data;

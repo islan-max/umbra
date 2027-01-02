@@ -12,7 +12,7 @@ use crate::keyboard;
 use crate::mouse;
 use crate::portraits::Portraits;
 use crate::stage::Shown;
-use crate::steps::{Listen, Press};
+use crate::steps::Press;
 use crate::theme::*;
 use crate::widgets::{hover, next_shape, shift, still, tint};
 
@@ -215,6 +215,18 @@ impl State {
         self.news.statuses[HEADPHONES].battery = self.headphones.battery();
     }
 
+    /// A macro that is not saved is asked about before the program closes. Says if it can close now.
+    pub fn may_close(&mut self) -> bool {
+        if self.mouse.edit.close || !self.mouse.edit.macro_unsaved() {
+            return true;
+        }
+        if (self.device, self.section) != (Some(MOUSE), mouse::MACROS) {
+            self.open(Some(MOUSE), mouse::MACROS);
+        }
+        self.mouse.edit.ask_to_close();
+        false
+    }
+
     /// The program closes.
     pub fn end(&mut self) {
         self.keyboard.rest();
@@ -244,7 +256,7 @@ impl State {
 
     /// The keyboard is being recorded, so its keys do nothing on the screen.
     pub fn listening(&self) -> bool {
-        self.mouse.edit.listen != Listen::Off || self.keyboard.listening() || self.controller.listening()
+        self.mouse.edit.listening() || self.keyboard.listening() || self.controller.listening()
     }
 
     pub fn hear(&mut self, key: u8, down: bool) {
@@ -330,7 +342,7 @@ pub fn draw(ui: &mut Ui, state: &mut State, maximized: bool) -> After {
         Some(MOUSE) => {
             let picture = state.mouse.draw(page, sheet, &mut state.section, &state.news, state.accent);
             state.picture = Some(Shown::Model(picture));
-            state.mouse.edit.ask(page, sheet, inside);
+            state.mouse.edit.ask(page, sheet, inside, &state.news);
         }
         Some(KEYBOARD) => {
             let plugged = state.news.statuses[KEYBOARD].light != Light::Off;
@@ -359,7 +371,10 @@ pub fn draw(ui: &mut Ui, state: &mut State, maximized: bool) -> After {
         shift(ui, start, vec2(0.0, away));
     }
     focus(ui);
-    dots(ui, window)
+    match dots(ui, window) {
+        After::Nothing if state.mouse.edit.close => After::Close,
+        after => after,
+    }
 }
 
 /// What of each device can be opened from the first screen, and what it has now.
@@ -538,7 +553,12 @@ fn menu(ui: &mut Ui, state: &mut State, side: Rect) {
         chosen(DEVICES[state.device.unwrap_or(0)].kind, y, state.section);
     }
     for (i, (label, glyph)) in sections.iter().enumerate() {
-        if item(ui, &mut y, label, glyph, state.section == i) {
+        let clicked = item(ui, &mut y, label, glyph, state.section == i);
+        // Something there waits to be saved.
+        if state.device == Some(MOUSE) && i == mouse::MACROS && state.mouse.edit.macro_unsaved() {
+            p.circle_filled(pos2(side.right() - 24.0, y - 15.0), 3.5, YELLOW);
+        }
+        if clicked {
             state.section = i;
         }
     }
@@ -902,19 +922,21 @@ mod tests {
         click(&egui, &mut state, pos2(800.0, 138.0));
         wait(&egui, &mut state);
         assert_eq!(state.section, mouse::MACROS);
-        let record = pos2(760.0, 448.0);
+        let record = pos2(90.0, 218.0);
         click(&egui, &mut state, record);
         assert!(state.listening());
         state.hear(0x04, true);
         state.hear(0x04, false);
+        wait(&egui, &mut state);
         click(&egui, &mut state, record);
-        assert!(!state.listening());
-        click(&egui, &mut state, APPLY);
+        assert!(!state.listening() && state.orders().is_empty());
+        click(&egui, &mut state, SAVE);
         let order = state.orders().remove(0);
         let settings = &order.body["settings"];
         assert_eq!(settings["buttons"][3]["macro"], settings["macros"][0]["id"]);
         assert_eq!(settings["macros"][0]["events"].as_array().unwrap().len(), 2);
         state.news.mouse.applied = Some(state.mouse.edit.draft.clone());
+        state.news.mouse.saved = Some(state.mouse.edit.draft.clone());
         let result = Ok(serde_json::json!({ "ok": true }));
         state.answer(Answer { order, result });
 
@@ -931,6 +953,44 @@ mod tests {
         click(&egui, &mut state, APPLY);
         let button = &state.orders()[0].body["settings"]["buttons"][3];
         assert_eq!(*button, serde_json::json!({ "action": "key", "mods": 0, "key": 0x28 }));
+    }
+
+    /// Where the macro on the screen is saved, and the button next to it.
+    const SAVE: Pos2 = pos2(880.0, 701.0);
+    const LEAVE: Pos2 = pos2(740.0, 701.0);
+
+    #[test]
+    fn a_macro_waits_for_the_person_until_it_is_saved() {
+        let (egui, mut state) = mouse_page();
+        click(&egui, &mut state, section(mouse::MACROS));
+        wait(&egui, &mut state);
+        click(&egui, &mut state, pos2(800.0, 138.0)); // "Nova macro"
+        wait(&egui, &mut state);
+        click(&egui, &mut state, SAVE); // nothing to save yet
+        assert!(state.orders().is_empty() && state.may_close());
+        click(&egui, &mut state, pos2(90.0, 218.0));
+        state.hear(0x04, true);
+        state.hear(0x04, false);
+        wait(&egui, &mut state);
+
+        // To another page and back: it is still there, and the program does not close with it.
+        click(&egui, &mut state, pos2(1080.0, 138.0));
+        assert!(!state.listening() && state.mouse.edit.macro_unsaved());
+        assert!(!state.may_close());
+        assert_eq!((state.device, state.section), (Some(MOUSE), mouse::MACROS));
+        let question = |state: &State| state.mouse.edit.question.is_some();
+        wait(&egui, &mut state);
+        click(&egui, &mut state, pos2(420.0, 422.0)); // "Cancelar"
+        assert!(!question(&state) && !state.mouse.edit.close);
+
+        // It leaves only after a yes.
+        click(&egui, &mut state, LEAVE);
+        assert!(question(&state) && state.mouse.edit.studio.is_some());
+        click(&egui, &mut state, pos2(420.0, 422.0));
+        assert!(!question(&state) && state.mouse.edit.studio.is_some());
+        click(&egui, &mut state, SAVE);
+        assert!(state.mouse.edit.studio.is_none());
+        assert_eq!(state.orders()[0].path, "api/save");
     }
 
     #[test]
@@ -1017,14 +1077,15 @@ mod tests {
     fn every_section_draws_with_a_macro_in_it() {
         let (egui, mut state) = mouse_page();
         let edit = &mut state.mouse.edit;
-        let id = edit.add_macro();
-        let step = |down| mouse::settings::Step {
-            key: 0x04,
-            down,
-            delay: 10,
-        };
-        edit.draft.macros[0].events = vec![step(true), step(false)];
-        edit.draft.buttons[4] = mouse::settings::Button::of_macro(&id);
+        let step = |down| crate::steps::step(0x04, down);
+        edit.draft.macros.push(mouse::settings::Macro {
+            id: "m1".into(),
+            name: "Andar".into(),
+            mode: mouse::settings::Mode::Hold,
+            repeat: 1,
+            events: vec![step(true), step(false)],
+        });
+        edit.draft.buttons[4] = mouse::settings::Button::of_macro("m1");
         for row in 0..6 {
             click(&egui, &mut state, pos2(1080.0, 335.0 + 30.0 * row as f32));
             wait(&egui, &mut state);

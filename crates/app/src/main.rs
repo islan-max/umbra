@@ -17,6 +17,7 @@ mod portraits;
 mod shadow;
 mod stage;
 mod steps;
+mod studio;
 mod theme;
 mod ui;
 #[cfg(test)]
@@ -283,6 +284,12 @@ impl App {
     fn finish(&mut self, el: &ActiveEventLoop, result: Result<After, Box<dyn Error>>) {
         let Some(umbra) = &mut self.umbra else { return };
         if let Ok(After::Close) = result {
+            if !umbra.state.may_close() {
+                // The question has to be seen, even if the person closed it from the taskbar.
+                umbra.window.set_minimized(false);
+                umbra.window.focus_window();
+                return umbra.window.request_redraw();
+            }
             umbra.state.end();
         }
         self.send();

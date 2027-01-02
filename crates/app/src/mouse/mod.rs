@@ -149,12 +149,24 @@ impl Page {
             *section = section_to_open;
         }
         if *section != self.section {
-            self.section = *section;
+            (self.section, self.edit.section) = (*section, *section);
             if *section != 0 {
                 self.edit.rest();
                 self.selected = None;
             }
+            // A macro with nothing to save does not wait for the person.
+            if *section != MACROS && !self.edit.macro_unsaved() {
+                self.edit.studio = None;
+            }
             self.orbit.leave(now);
+        }
+        let studio = self.section == MACROS && self.edit.studio.is_some();
+        let hidden = ui.ctx().animate_bool_with_time(Id::new("studio"), studio, 0.16);
+        let whole_ui = ui;
+        let ui = &mut whole_ui.new_child(UiBuilder::new().max_rect(sheet).id_salt("mouse page"));
+        ui.multiply_opacity(1.0 - hidden);
+        if studio {
+            ui.disable();
         }
 
         // Esc closes one thing at a time.
@@ -246,11 +258,18 @@ impl Page {
         if open > 0.0 {
             self.options(ui, sheet, column, news);
         }
+        let place = [usize::from(studio), 0];
+        arrive(whole_ui, "studio", place, |ui| {
+            if studio {
+                self.edit.macro_studio(ui, sheet, news);
+            }
+        });
 
         let lit = (0..BUTTONS.len()).filter_map(|button| {
             let goal = match button {
                 _ if self.selected == Some(button) => 0.75,
                 _ if pointed == Some(button) => 0.3,
+                _ if self.section == MACROS && !studio && self.edit.pointed.contains(&button) => 0.75,
                 _ => 0.0,
             };
             let lit = ui.ctx().animate_value_with_time(Id::new(("lit", button)), goal, 0.12);
@@ -314,7 +333,7 @@ impl Page {
         let mut ui = ui.new_child(UiBuilder::new().max_rect(column).id_salt("options"));
         ui.set_clip_rect(sheet);
         // While it closes, the button is no longer known.
-        let back = self.edit.group.is_some() || self.edit.picking;
+        let back = self.edit.group.is_some();
         let profile = news.mouse.profiles.get(news.mouse.active).map_or("", |name| name.as_str());
         let profile = format!("Em uso: {profile}");
         let (name, about) = match (self.section, self.selected) {
@@ -323,8 +342,7 @@ impl Page {
             (1, _) => ("Níveis", "O botão DPI passa pelos que estão ligados"),
             (2, _) => ("Resposta e sensor", "Um modo pronto muda o descanso também"),
             (3, _) => ("Bateria e descanso", "Quanto antes ele dorme, mais ela dura"),
-            (4, _) if back => ("Adicionar um toque", "Entra no fim da macro"),
-            (4, _) => ("Suas macros", "Ficam gravadas no próprio mouse"),
+            (4, _) => ("Suas macros", "Clique em uma para mudar"),
             _ => ("Seus perfis", profile.as_str()),
         };
         ui.painter().vline(
@@ -359,7 +377,7 @@ impl Page {
             );
             let mut ui = ui.new_child(UiBuilder::new().max_rect(place).id_salt("list"));
             ScrollArea::vertical()
-                .id_salt((self.section, self.selected, list, self.edit.picking))
+                .id_salt((self.section, self.selected, list))
                 .auto_shrink(false)
                 .show(&mut ui, |ui| {
                     Frame::new()

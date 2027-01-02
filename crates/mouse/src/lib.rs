@@ -237,6 +237,12 @@ impl Panel {
         Ok(json!({ "ok": failed.is_none(), "failed": failed }))
     }
 
+    fn save(&self, settings: Value) -> Result<Value> {
+        let _one_at_a_time = self.sending.lock().unwrap();
+        self.store.lock().unwrap().keep(settings)?;
+        Ok(json!({}))
+    }
+
     fn profile(&self, body: &Value) -> Result<Value> {
         let _quiet = self.sending.lock().unwrap();
         let op = protocol::text(body, "op")?;
@@ -273,6 +279,7 @@ impl Module for Panel {
         };
         match path {
             "api/apply" => Reply::from(protocol::field(&body, "settings").and_then(|s| self.apply(s.clone()))),
+            "api/save" => Reply::from(protocol::field(&body, "settings").and_then(|s| self.save(s.clone()))),
             "api/profile" => Reply::from(self.profile(&body)),
             "api/color" => match body.get("color").and_then(Value::as_str) {
                 Some(color @ ("white" | "black")) => {

@@ -403,10 +403,11 @@ impl Editor {
             let text = format!("Excluir a macro \"{}\"?", one.name);
             self.question = Some(Question::new(text, "Excluir", ()));
         }
-        steps::repeats(ui, "Liga e desliga", &mut one.mode, &mut one.repeat);
+        w::group(ui, "Como repete");
+        steps::repeats(ui, &steps::SPOT, &mut one.mode, &mut one.repeat);
         let recording = self.listen == Listen::Macro;
         let (turn, clicks) = self.recorder.controls(ui, &mut one.events, recording);
-        steps::list(ui, &mut one.events);
+        steps::list(ui, &mut one.events, 25000);
         if w::row(ui, "Adicionar um toque", "", OPEN) {
             self.quiet();
             self.group = Some(Group::Pick);

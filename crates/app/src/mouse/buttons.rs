@@ -60,7 +60,8 @@ impl Edit {
                     }
                 }
                 if row(ui, "Nova macro", "", "\u{E710}") {
-                    chosen = Some(Button::of_macro(&self.add_macro()));
+                    // The button changes when the macro is saved.
+                    self.add_macro(Some(button));
                     self.go = Some(MACROS);
                 }
             }

@@ -130,6 +130,24 @@ fn settings_confirmed_by_another_mouse_are_sent_again() {
 }
 
 #[test]
+fn what_is_only_saved_does_not_count_as_sent() {
+    let path = std::env::temp_dir().join(format!("umbra-mouse-saved-{}.json", std::process::id()));
+    let mut store = Store::open(path.clone());
+    let (sent, applied) = (store.data.applied.clone(), store.data.applied_settings.clone());
+    let mut settings = defaults();
+    settings["macros"] = json!([{ "id": "m1", "name": "Depois", "mode": "times", "repeat": 1, "events": macro_events_sample() }]);
+    store.keep(settings.clone()).unwrap();
+    // A button without its macro could never be sent, so the good one stays.
+    let mut broken = settings.clone();
+    broken["buttons"][3] = json!({ "action": "macro", "macro": "another" });
+    assert!(store.keep(broken).is_err());
+    let again = Store::open(path.clone());
+    assert_eq!(again.current().settings, settings);
+    assert_eq!((again.data.applied, again.data.applied_settings), (sent, applied));
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
 fn losing_left_click_is_rejected() {
     assert!(buttons_report(&buttons(&["right"; 6])).is_err());
 }
