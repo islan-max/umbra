@@ -8,14 +8,15 @@ Um só lugar para configurar os periféricos no Windows, sem os programas de cad
 
 | Dispositivo | Situação |
 | --- | --- |
-| Mouse Attack Shark V6 | botões, DPI, macros, perfis, energia |
-| Teclado Pichau VirgoPro | teclas, sensibilidade, teclas avançadas, macros, luzes, backups |
-| Controle de PS4 e compatíveis, pelo Bluetooth | teste ao vivo, botões que viram tecla, mouse, atalho ou macro no PC, touchpad, luz, vibração, bateria |
-| Fone Havit H612BT Pro, pelo Bluetooth | cancelamento de ruído, modo jogo, equalizador, graves, agudos, botões, nome, bateria |
-| Fone intra-auricular Kaidi KNC-4226, pelo Bluetooth | conexão e bateria |
+| Mouse: Attack Shark V6 | botões, DPI com escalas de cores, macros, perfis, energia |
+| Keyboard: Pichau VirgoPro | teclas, sensibilidade, teclas avançadas, macros, luzes com prévia animada, backups |
+| Controller: PS4 e compatíveis, pelo Bluetooth | teste ao vivo, botões que viram tecla, mouse, atalho ou macro no PC, touchpad, luz, vibração, bateria |
+| Headphones: Havit H612BT Pro, pelo Bluetooth | cancelamento de ruído, modo jogo, equalizador, graves, agudos, botões, nome, bateria |
+| Earbuds: Kaidi KNC-4226, pelo Bluetooth | conexão e bateria |
 
-Um único executável de cerca de 16 MB, escrito em Rust, com os cinco aparelhos em 3D.
-A tela é desenhada direto na placa de vídeo, sem navegador: até 27 MB de RAM e 85 MB de vídeo, com a janela maximizada.
+Um único executável de cerca de 21 MB, escrito em Rust, com os cinco aparelhos em 3D.
+A tela é desenhada direto na placa de vídeo, sem navegador: até 21 MB de RAM e 97 MB de vídeo, com a janela maximizada.
+Só a primeira abertura depois de baixar usa mais RAM, cerca de 45 MB.
 
 ## Usar
 
