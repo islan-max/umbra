@@ -30,13 +30,13 @@ use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MessageBoxW};
 use windows::core::{HSTRING, w};
 use winit::application::ApplicationHandler;
-use winit::dpi::{LogicalSize, PhysicalPosition};
+use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{DeviceEvent, DeviceId, StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, DeviceEvents, EventLoop, EventLoopProxy};
 use winit::keyboard::PhysicalKey;
-use winit::platform::windows::{CornerPreference, DeviceIdExtWindows, WindowAttributesExtWindows};
+use winit::platform::windows::{CornerPreference, DeviceIdExtWindows, IconExtWindows, WindowAttributesExtWindows, WindowExtWindows};
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use winit::window::{Window, WindowId};
+use winit::window::{Icon, Window, WindowId};
 
 use gpu::Gpu;
 use shadow::Shadow;
@@ -58,6 +58,16 @@ pub enum Event {
 const RECEIVER: &str = "VID_1D57&PID_FA60";
 /// The shadow comes once Windows finished its animation of the window.
 const SHADOW_WAIT: Duration = Duration::from_millis(220);
+
+/// The icon from `build.rs`, in the exact sizes of this screen, so Windows does not stretch it.
+fn set_icon(window: &Window, scale: f64) {
+    let icon = |size: f64| {
+        let side = (size * scale).round() as u32;
+        Icon::from_resource(1, Some(PhysicalSize::new(side, side))).ok()
+    };
+    window.set_window_icon(icon(16.0));
+    window.set_taskbar_icon(icon(32.0));
+}
 
 /// Everything that lives on the graphics card, made again if it starts over.
 struct Screen {
@@ -108,6 +118,7 @@ impl Umbra {
                 .with_no_redirection_bitmap(true)
                 .with_corner_preference(CornerPreference::DoNotRound),
         )?;
+        set_icon(&window, window.scale_factor());
         if let Some(monitor) = window.current_monitor() {
             let (at, all, own) = (monitor.position(), monitor.size(), window.outer_size());
             window.set_outer_position(PhysicalPosition::new(
@@ -230,6 +241,7 @@ impl Umbra {
                 return self.refresh();
             }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                set_icon(&self.window, scale_factor);
                 screen.shaded = false;
                 screen.shadow = Shadow::new(&screen.gpu, scale_factor as f32)?;
                 self.shade();
