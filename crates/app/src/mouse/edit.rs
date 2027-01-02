@@ -218,7 +218,9 @@ impl Edit {
             self.replace(back);
         }
 
-        let (about, color) = match self.notice.now(ui) {
+        let notice = self.notice.now(ui);
+        let answer = notice.is_some();
+        let (about, color) = match notice {
             Some(notice) => notice,
             None if dirty && plugged && !self.busy => ("Alterações ainda não estão no mouse", DIM),
             None if dirty && !self.busy => ("Conecte o receptor para aplicar", DIM),
@@ -226,7 +228,15 @@ impl Edit {
         };
         let galley = ui.painter().layout(about.into(), text(12.5), color, area.width());
         let bottom = if undo { line(72.0) } else { line(32.0) }.top() - 10.0;
-        ui.painter().galley(pos2(area.left(), bottom - galley.size().y), galley, color);
+        let place = Rect::from_min_size(pos2(area.left(), bottom - galley.size().y), galley.size());
+        // In a small window the menu comes down to here: the buttons say enough, and only an answer goes over it.
+        if place.top() < area.top() {
+            if !answer {
+                return;
+            }
+            ui.painter().rect_filled(place.expand2(vec2(10.0, 6.0)), 7, WINDOW);
+        }
+        ui.painter().galley(place.min, galley, color);
     }
 
     /// The question, over everything else in the sheet.
