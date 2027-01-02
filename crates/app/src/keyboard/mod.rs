@@ -28,7 +28,7 @@ use crate::dialog::{self, Notice, Question};
 use crate::stage::{self, Table};
 use crate::theme::*;
 use crate::ui::{heading, heading_over};
-use crate::widgets::{Kind, button_in, fitted, hover, tint};
+use crate::widgets::{Kind, arrive, button_in, fitted, hover, tint};
 use board::{Board, Body, Dress, Finish, Tint};
 use link::{Answer, COLOR, Known, LIVE, Live, STATE};
 
@@ -43,11 +43,11 @@ const SECTIONS: [(&str, &str); 6] = [
 ];
 /// Half of a common key, in centimeters.
 const HALF: f32 = 0.9;
-const KEYS: usize = 0;
+pub const KEYS: usize = 0;
 const TRAVEL: usize = 1;
 const ADVANCED: usize = 2;
-const MACROS: usize = 3;
-const LIGHTS: usize = 4;
+pub const MACROS: usize = 3;
+pub const LIGHTS: usize = 4;
 
 /// The key that opens when none is chosen.
 const SHOWN: usize = 17;
@@ -188,6 +188,39 @@ impl Page {
     /// Something is being written, or the keyboard is not in its normal state.
     pub fn busy(&self) -> bool {
         self.watch != Watch::Off || self.jobs.iter().any(|job| *job != Job::Read)
+    }
+
+    pub fn ask_color(&mut self) {
+        if self.finish.is_none() {
+            self.finish = Some(Finish::default());
+            self.order(COLOR, Value::Null, Job::Read);
+        }
+    }
+
+    /// In a few words, for the first screen: the keys, the macros and the lights. The keyboard is only read when its
+    /// page opens, so before that it is what each one is for.
+    pub fn summary(&self) -> [String; 3] {
+        let Some(known) = &self.known else {
+            return ["Mudar funções", "Gravar e usar", "Cores e efeitos"].map(String::from);
+        };
+        let changed = known
+            .keys
+            .iter()
+            .zip(&known.default_keys)
+            .filter(|(now, first)| now != first)
+            .count();
+        let macros = known.macros.iter().filter(|one| !one.events.is_empty()).count();
+        let count = |count: usize, none: &str, name: &str| match count {
+            0 => none.into(),
+            1 => format!("1 {name}"),
+            _ => format!("{count} {name}s"),
+        };
+        let light = umbra_keyboard::codec::LIGHT_MODES.get(known.settings.mode as usize);
+        [
+            count(changed, "De fábrica", "mudada"),
+            count(macros, "Nenhuma", "salva"),
+            light.map_or("", |(_, name, ..)| name).into(),
+        ]
     }
 
     /// The color of the drawing.
@@ -362,10 +395,7 @@ impl Page {
 
     /// `section` is the one open in the menu.
     pub fn draw(&mut self, ui: &mut Ui, (sheet, corners): (Rect, CornerRadius), section: usize, plugged: bool, accent: Color32) -> Table {
-        if self.finish.is_none() {
-            self.finish = Some(Finish::default());
-            self.order(COLOR, Value::Null, Job::Read);
-        }
+        self.ask_color();
         if plugged && !self.asked {
             self.asked = true;
             // What is known may be old: the keyboard changes its own keys with Fn + X and Fn + Z.
@@ -429,14 +459,14 @@ impl Page {
         p.hline(sheet.x_range().shrink(PAD), split, Stroke::new(1.0, LINE));
         let strip = Rect::from_min_max(pos2(sheet.left() + PAD, split + 14.0), sheet.max - vec2(PAD, 12.0));
         match self.known.clone() {
-            Some(known) => match section {
+            Some(known) => arrive(ui, "keyboard", [0, section], |ui| match section {
                 KEYS => self.key_options(ui, strip, &known),
                 TRAVEL => self.travel_options(ui, sheet, strip, &known),
                 ADVANCED => self.advanced_options(ui, strip, &known),
                 MACROS => self.macro_options(ui, strip, &known),
                 LIGHTS => self.light_options(ui, strip, &known),
                 _ => self.setup_options(ui, strip, &known),
-            },
+            }),
             None => self.missing(ui, strip, plugged),
         }
         table

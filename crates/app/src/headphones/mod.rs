@@ -197,6 +197,10 @@ impl Page {
         self.closing > 0
     }
 
+    pub fn enter(&mut self) {
+        self.orbit.enter(VIEWS[SOUND]);
+    }
+
     /// Nobody is looking: the headphones go back to the others.
     pub fn rest(&mut self) {
         if std::mem::take(&mut self.opened) {
@@ -304,11 +308,11 @@ impl Page {
             p.vline(beside, sheet.y_range().shrink(26.0), Stroke::new(1.0, LINE));
             Rect::from_min_max(pos2(beside + 26.0, sheet.top() + 16.0), sheet.max - vec2(PAD, 14.0))
         };
-        match settings {
+        w::arrive(ui, "headphones", [0, section], |ui| match settings {
             None => self.waiting(ui, options),
             Some(settings) if section == SOUND => self.sound(ui, sheet, options, &settings),
             Some(settings) => self.presses(ui, pos2(sheet.left() + PAD, area.center().y), options, &settings),
-        }
+        });
         // It goes to the headphones when the person lets go.
         if !ui.input(|input| input.pointer.any_down())
             && let Some(change) = self.draft.take()

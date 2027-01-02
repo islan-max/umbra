@@ -91,6 +91,10 @@ impl Default for Page {
 }
 
 impl Page {
+    pub fn enter(&mut self) {
+        self.orbit.enter(VIEW);
+    }
+
     pub fn draw(&mut self, ui: &mut Ui, sheet: Rect, title: &str, name: &str, status: &Status) -> Picture {
         let scale = ui.ctx().pixels_per_point();
         let area = Rect::from_min_max(sheet.min + vec2(EDGE, 64.0), sheet.max - vec2(EDGE, BELOW)).round_to_pixels(scale);

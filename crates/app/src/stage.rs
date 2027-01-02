@@ -1,6 +1,7 @@
 //! The 3D model on the screen: a picture that egui shows among everything else.
 use std::rc::Rc;
 
+use crate::widgets::still;
 use egui::epaint::{ClippedShape, RectShape};
 use egui::{Color32, CornerRadius, Painter, Rect, Response, Shape, TextureId, Ui, pos2, vec2};
 use egui_directx11::Renderer;
@@ -52,6 +53,8 @@ pub struct Orbit {
     pub view: View,
     /// When it started going to another view, and from where.
     trip: Option<(f64, View)>,
+    /// The first picture takes a while, and the trip only starts after it: how many are left.
+    wait: u8,
     zoom: f32,
 }
 
@@ -60,8 +63,20 @@ impl Orbit {
         Self {
             view,
             trip: None,
+            wait: 0,
             zoom: 1.0,
         }
+    }
+
+    /// The page opens: the camera comes to `to` from further away, while the model turns.
+    pub fn enter(&mut self, to: View) {
+        self.view = View {
+            azimuth: to.azimuth - 0.7,
+            polar: (to.polar + 0.1).min(1.5),
+            distance: to.distance * 1.22,
+            turn: 0.0,
+        };
+        (self.trip, self.wait, self.zoom) = (Some((0.0, self.view)), 2, 1.0);
     }
 
     pub fn leave(&mut self, now: f64) {
@@ -79,8 +94,13 @@ impl Orbit {
             let wheel = ui.input(|input| input.smooth_scroll_delta.y);
             self.zoom = (self.zoom * (-wheel * 0.0015).exp()).clamp(0.6, 1.4);
         }
-        let Some((start, from)) = self.trip else { return };
-        let time = ((ui.input(|input| input.time) - start) / 0.75).min(1.0) as f32;
+        let Some((start, from)) = &mut self.trip else { return };
+        let now = ui.input(|input| input.time);
+        if self.wait > 0 {
+            (self.wait, *start) = (self.wait - 1, now);
+        }
+        let from = *from;
+        let time = if still(ui) { 1.0 } else { ((now - *start) / 0.75).min(1.0) as f32 };
         let done = 1.0 - (1.0 - time).powi(3);
         let whole = std::f32::consts::TAU;
         let around = (to.azimuth - from.azimuth + whole / 2.0).rem_euclid(whole) - whole / 2.0; // the shortest way

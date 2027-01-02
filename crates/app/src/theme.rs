@@ -7,7 +7,8 @@ use egui::{Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId,
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::System::Memory::{CreateFileMappingW, FILE_MAP_READ, MapViewOfFile, PAGE_READONLY};
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_BINARY, RegGetValueW};
-use windows::core::w;
+use windows::Win32::UI::WindowsAndMessaging::{SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW};
+use windows::core::{BOOL, w};
 
 pub const RADIUS: f32 = 25.0;
 pub const EDGE: f32 = 8.0;
@@ -62,9 +63,27 @@ pub fn accent() -> Color32 {
     Color32::from_rgb(shades[4], shades[5], shades[6])
 }
 
+/// Whether the person lets Windows animate things.
+pub fn animated() -> bool {
+    let mut on = BOOL(1);
+    let asked = unsafe {
+        SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            Some((&raw mut on).cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    };
+    asked.is_err() || on.as_bool()
+}
+
 /// The look of what egui draws by itself: text fields, numbers and scroll bars.
 pub fn style(egui: &egui::Context, accent: Color32) {
+    let animated = animated();
     egui.all_styles_mut(|style| {
+        if !animated {
+            style.animation_time = 0.0;
+        }
         style.text_styles.insert(TextStyle::Body, text(13.5));
         style.text_styles.insert(TextStyle::Button, text(13.5));
         style.spacing.item_spacing = Vec2::ZERO;

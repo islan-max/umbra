@@ -2,10 +2,12 @@
 use std::sync::Arc;
 
 use egui::ecolor::{hsv_from_rgb, rgb_from_hsv};
+use egui::emath::TSTransform;
+use egui::layers::ShapeIdx;
 use egui::text::{LayoutJob, TextWrapping};
 use egui::{
-    Align2, Color32, CursorIcon, DragValue, FontId, Frame, Galley, Margin, Mesh, Painter, Rect, Response, ScrollArea, Sense, Shape, Stroke,
-    StrokeKind, TextEdit, Ui, UiBuilder, pos2, vec2,
+    Align2, Color32, CursorIcon, DragValue, FontId, Frame, Galley, Id, Margin, Mesh, Painter, Rect, Response, ScrollArea, Sense, Shape,
+    Stroke, StrokeKind, TextEdit, Ui, UiBuilder, Vec2, pos2, vec2,
 };
 
 use crate::theme::*;
@@ -20,6 +22,56 @@ pub fn tint(ui: &Ui) -> Color32 {
 
 pub fn hover(ui: &Ui, response: &Response) -> f32 {
     ui.animate_bool_with_time(response.id, response.hovered(), 0.12)
+}
+
+/// How long something takes to come in, in seconds.
+const ARRIVE: f64 = 0.24;
+
+/// Moves everything that was drawn since `start`, and only what is seen of it: the clicks are already in the right place.
+pub fn shift(ui: &Ui, start: ShapeIdx, by: Vec2) {
+    let layer = ui.layer_id();
+    ui.ctx().graphics_mut(|all| {
+        let list = all.entry(layer);
+        list.transform_range(start, list.next_idx(), TSTransform::from_translation(by.round()));
+    });
+}
+
+pub fn next_shape(ui: &Ui) -> ShapeIdx {
+    let layer = ui.layer_id();
+    ui.ctx().graphics_mut(|all| all.entry(layer).next_idx())
+}
+
+/// What `add` draws comes in from a side when `place` changes: from the right or from below when it grows, and from the
+/// other side when it shrinks.
+pub fn arrive<R>(ui: &mut Ui, id: &'static str, place: [usize; 2], add: impl FnOnce(&mut Ui) -> R) -> R {
+    let (id, now) = (Id::new(("arrive", id)), ui.input(|input| input.time));
+    let known: Option<([usize; 2], Vec2, f64)> = ui.data(|data| data.get_temp(id));
+    let (_, from, since) = match known {
+        Some(known) if known.0 == place => known,
+        Some((old, ..)) => {
+            let way = |i: usize, far: f32| far * (place[i] as f32 - old[i] as f32).clamp(-1.0, 1.0);
+            (place, vec2(way(0, 28.0), if place[0] == old[0] { way(1, 16.0) } else { 0.0 }), now)
+        }
+        None => (place, Vec2::ZERO, f64::NEG_INFINITY),
+    };
+    ui.data_mut(|data| data.insert_temp(id, (place, from, since)));
+    let time = ((now - since) / ARRIVE).clamp(0.0, 1.0) as f32;
+    let left = if still(ui) { 0.0 } else { (1.0 - time).powi(3) };
+    let start = next_shape(ui);
+    let result = ui.scope(|ui| {
+        ui.multiply_opacity(1.0 - left);
+        add(ui)
+    });
+    if left > 0.0 {
+        shift(ui, start, from * left);
+        ui.ctx().request_repaint();
+    }
+    result.inner
+}
+
+/// The person turned off the animations of Windows.
+pub fn still(ui: &Ui) -> bool {
+    ui.style().animation_time == 0.0
 }
 
 /// One line of text that ends in "…" when it does not fit.

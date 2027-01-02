@@ -21,7 +21,7 @@ use crate::names;
 use crate::stage::{self, Orbit, Picture};
 use crate::theme::*;
 use crate::ui::heading;
-use crate::widgets::{fitted, hover};
+use crate::widgets::{arrive, fitted, hover};
 use edit::{Edit, Group};
 pub use sensor::Meter;
 
@@ -56,8 +56,10 @@ const SECTIONS: [(&str, &str, View); 6] = [
     ("Macros", "Uma sequência de teclas e cliques num botão só", view(-0.85, 0.85, 41.0)),
     ("Perfis", "Um jeito de usar para cada jogo ou tarefa", view(0.75, 0.95, 41.0)),
 ];
-const RESPONSE: usize = 2;
+pub const DPI: usize = 1;
+pub const RESPONSE: usize = 2;
 pub const MACROS: usize = 4;
+pub const PROFILES: usize = 5;
 
 /// The options at the right: the functions of a button, and everything else.
 const COLUMN: f32 = 300.0;
@@ -122,6 +124,11 @@ impl Page {
     #[cfg(test)]
     pub fn selected(&self) -> Option<usize> {
         self.selected
+    }
+
+    pub fn enter(&mut self) {
+        self.selected = None;
+        self.orbit.enter(HOME);
     }
 
     fn select(&mut self, button: Option<usize>, now: f64) {
@@ -325,45 +332,49 @@ impl Page {
             (column.top() + PAD)..=(column.bottom() - PAD),
             Stroke::new(1.0, LINE),
         );
-        edit::title(&ui, column, name, about, back);
-        let head = Rect::from_min_size(column.min + vec2(PAD - 8.0, 14.0), vec2(column.width() - 2.0 * PAD, 32.0));
-        if back {
-            let head = ui.interact(head, Id::new("back"), Sense::click());
-            if head.hovered() {
-                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-            }
-            if head.clicked() {
-                self.edit.rest();
-            }
-        }
-
-        let place = Rect::from_min_max(
-            pos2(column.left() + PAD - 8.0, column.top() + 78.0),
-            pos2(column.right() - PAD + 8.0, sheet.bottom() - 14.0),
-        );
         let list = match self.edit.group {
             None => 0,
             Some(Group::Keys) => 1,
             Some(Group::Macros) => 2,
             Some(Group::Functions(group)) => 3 + group,
         };
-        let mut ui = ui.new_child(UiBuilder::new().max_rect(place).id_salt("list"));
-        ScrollArea::vertical()
-            .id_salt((self.section, self.selected, list, self.edit.picking))
-            .auto_shrink(false)
-            .show(&mut ui, |ui| {
-                Frame::new()
-                    .inner_margin(Margin::symmetric(8, 0))
-                    .show(ui, |ui| match (self.section, self.selected) {
-                        (0, Some(button)) => self.edit.button_options(ui, button),
-                        (0, None) => {}
-                        (1, _) => self.edit.dpi_options(ui),
-                        (RESPONSE, _) => self.edit.response_options(ui),
-                        (3, _) => self.edit.power_options(ui, news),
-                        (MACROS, _) => self.edit.macro_options(ui),
-                        _ => self.edit.profile_options(ui, news),
-                    });
-            });
+        let (name, about) = (name.to_owned(), about.to_owned());
+        let place = [usize::from(back), self.section * 64 + self.selected.map_or(0, |button| button + 1)];
+        arrive(&mut ui, "mouse", place, |ui| {
+            edit::title(ui, column, &name, &about, back);
+            let head = Rect::from_min_size(column.min + vec2(PAD - 8.0, 14.0), vec2(column.width() - 2.0 * PAD, 32.0));
+            if back {
+                let head = ui.interact(head, Id::new("back"), Sense::click());
+                if head.hovered() {
+                    ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                }
+                if head.clicked() {
+                    self.edit.rest();
+                }
+            }
+
+            let place = Rect::from_min_max(
+                pos2(column.left() + PAD - 8.0, column.top() + 78.0),
+                pos2(column.right() - PAD + 8.0, sheet.bottom() - 14.0),
+            );
+            let mut ui = ui.new_child(UiBuilder::new().max_rect(place).id_salt("list"));
+            ScrollArea::vertical()
+                .id_salt((self.section, self.selected, list, self.edit.picking))
+                .auto_shrink(false)
+                .show(&mut ui, |ui| {
+                    Frame::new()
+                        .inner_margin(Margin::symmetric(8, 0))
+                        .show(ui, |ui| match (self.section, self.selected) {
+                            (0, Some(button)) => self.edit.button_options(ui, button),
+                            (0, None) => {}
+                            (1, _) => self.edit.dpi_options(ui),
+                            (RESPONSE, _) => self.edit.response_options(ui),
+                            (3, _) => self.edit.power_options(ui, news),
+                            (MACROS, _) => self.edit.macro_options(ui),
+                            _ => self.edit.profile_options(ui, news),
+                        });
+                });
+        });
     }
 }
 

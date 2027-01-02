@@ -27,8 +27,9 @@ use link::Said;
 
 const FILE: &[u8] = include_bytes!("../../models/controller.glb");
 
-const TEST: usize = 0;
-const FUNCTIONS: usize = 1;
+pub const TEST: usize = 0;
+pub const FUNCTIONS: usize = 1;
+pub const LIGHT: usize = 2;
 const SECTIONS: [(&str, &str); 3] = [
     ("Teste", "Aperta tudo: o que já respondeu fica verde"),
     ("Botões", "Clica num botão para escolher o que ele faz no PC"),
@@ -118,6 +119,15 @@ impl Page {
     fn order(&mut self, path: &'static str, body: Value) {
         let to = Device::Controller;
         self.orders.push(Order { to, path, body });
+    }
+
+    pub fn enter(&mut self) {
+        self.orbit.enter(VIEWS[TEST]);
+    }
+
+    /// How many of its buttons do something on the computer.
+    pub fn changed(&self) -> usize {
+        self.editor.map.spots.len()
     }
 
     pub fn battery(&self) -> Option<u8> {
@@ -290,7 +300,7 @@ impl Page {
         if section == TEST {
             let tested = parts::tested(&self.state);
             marks.1 = std::array::from_fn(|button| if tested[button] { parts::green(button) } else { 0.0 });
-            self.test(ui, sheet, area, split);
+            w::arrive(ui, "controller", [0, section], |ui| self.test(ui, sheet, area, split));
         } else if section == FUNCTIONS {
             let camera = Camera::new(&view, model.middle, area.width() / area.height());
             marks = (accent, self.buttons(ui, sheet, (&stage, area), (&model, &camera), accent));
@@ -299,10 +309,8 @@ impl Page {
             }
         } else {
             p.hline(sheet.x_range().shrink(PAD), split, Stroke::new(1.0, LINE));
-            self.lights(
-                ui,
-                Rect::from_min_max(pos2(sheet.left() + PAD, split + 10.0), sheet.max - vec2(PAD, 8.0)),
-            );
+            let strip = Rect::from_min_max(pos2(sheet.left() + PAD, split + 10.0), sheet.max - vec2(PAD, 8.0));
+            w::arrive(ui, "controller", [0, section], |ui| self.lights(ui, strip));
         }
         Picture {
             view,

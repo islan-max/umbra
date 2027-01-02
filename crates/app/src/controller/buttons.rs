@@ -571,31 +571,40 @@ impl Page {
             Some(Group::Macro) => ("Macro", spot),
             Some(Group::Pick) => ("Adicionar um toque", "Entra no fim da macro"),
         };
-        title(ui, column, head, about, editor.group.is_some());
-        if let Some(group) = editor.group {
-            let area = Rect::from_min_size(column.min + vec2(PAD - 8.0, 14.0), vec2(column.width() - 2.0 * PAD, 32.0));
-            let back = ui.interact(area, Id::new("back"), Sense::click());
-            if back.hovered() {
-                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-            }
-            if back.clicked() {
-                editor.rest();
-                editor.group = (group == Group::Pick).then_some(Group::Macro);
-            }
-        }
-        let place = Rect::from_min_max(
-            pos2(column.left() + PAD, column.top() + 68.0),
-            pos2(column.right() - PAD, sheet.bottom() - 10.0),
-        );
-        let list = match editor.group {
+        let depth = match editor.group {
             None => 0,
-            Some(Group::Keys) => 1,
-            Some(Group::Macro) => 2,
-            Some(Group::Pick) => 3,
-            Some(Group::Ready(list)) => 4 + list,
+            Some(Group::Pick) => 2,
+            Some(_) => 1,
         };
-        let mut program = false;
-        w::block(ui, place, ("spot", editor.spot, list), |ui| program = editor.options(ui));
+        let place = [depth, editor.spot]; // how deep, and then which button
+        let program = w::arrive(ui, "controller", place, |ui| {
+            title(ui, column, head, about, editor.group.is_some());
+            if let Some(group) = editor.group {
+                let area = Rect::from_min_size(column.min + vec2(PAD - 8.0, 14.0), vec2(column.width() - 2.0 * PAD, 32.0));
+                let back = ui.interact(area, Id::new("back"), Sense::click());
+                if back.hovered() {
+                    ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                }
+                if back.clicked() {
+                    editor.rest();
+                    editor.group = (group == Group::Pick).then_some(Group::Macro);
+                }
+            }
+            let place = Rect::from_min_max(
+                pos2(column.left() + PAD, column.top() + 68.0),
+                pos2(column.right() - PAD, sheet.bottom() - 10.0),
+            );
+            let list = match editor.group {
+                None => 0,
+                Some(Group::Keys) => 1,
+                Some(Group::Macro) => 2,
+                Some(Group::Pick) => 3,
+                Some(Group::Ready(list)) => 4 + list,
+            };
+            let mut program = false;
+            w::block(ui, place, ("spot", editor.spot, list), |ui| program = editor.options(ui));
+            program
+        });
         if program {
             self.order(link::PROGRAM, serde_json::Value::Null);
         }

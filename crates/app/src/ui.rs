@@ -1,24 +1,26 @@
 //! Everything on the screen.
 use std::time::Instant;
 
-use egui::{Align2, Color32, CornerRadius, Id, Painter, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use egui::{Align2, Color32, CornerRadius, Id, Painter, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2};
 
 use crate::controller;
-use crate::devices::{Answer, Light, News, Order, Status};
+use crate::devices::{self, Answer, Light, News, Order, Status};
 use crate::earbuds;
 use crate::headphones;
+use crate::home::{Looks, Shortcut, home};
 use crate::keyboard;
 use crate::mouse;
+use crate::portraits::Portraits;
 use crate::stage::Shown;
 use crate::steps::{Listen, Press};
 use crate::theme::*;
-use crate::widgets::hover;
+use crate::widgets::{hover, next_shape, shift, still, tint};
 
 pub struct Device {
-    kind: &'static str,
-    name: &'static str,
+    pub kind: &'static str,
+    pub name: &'static str,
     icon: &'static str,
-    sections: &'static [(&'static str, &'static str)],
+    pub sections: &'static [(&'static str, &'static str)],
 }
 
 pub const DEVICES: [Device; 5] = [
@@ -36,7 +38,7 @@ pub const DEVICES: [Device; 5] = [
         ],
     },
     Device {
-        kind: "Teclado",
+        kind: "Keyboard",
         name: "Pichau VirgoPro",
         icon: "\u{E765}",
         sections: &[
@@ -49,19 +51,19 @@ pub const DEVICES: [Device; 5] = [
         ],
     },
     Device {
-        kind: "Controle",
-        name: "Controle de PS4",
+        kind: "Controller",
+        name: "PS4 Controller",
         icon: "\u{E7FC}",
         sections: &[("Teste", "\u{E9D9}"), ("Botões", "\u{E7C9}"), ("Luz e vibração", "\u{E706}")],
     },
     Device {
-        kind: "Fone",
+        kind: "Headphones",
         name: "Havit H612BT Pro",
         icon: "\u{E7F6}",
         sections: &[("Som", "\u{E767}"), ("Botões e nome", "\u{E7C9}")],
     },
     Device {
-        kind: "Intra-auricular",
+        kind: "Earbuds",
         name: "Kaidi KNC-4226",
         icon: "\u{F4C0}",
         sections: &[],
@@ -74,10 +76,30 @@ const CONTROLLER: usize = 2;
 const HEADPHONES: usize = 3;
 const EARBUDS: usize = 4;
 
+/// How long a page takes to leave and the next one to come, in seconds.
+const LEAVE: f64 = 0.09;
+const COME: f64 = 0.28;
+
+/// A page comes in only after its first picture, that takes longer than the others.
+#[derive(Clone, Copy, PartialEq)]
+enum Coming {
+    First,
+    Second,
+    Since(f64),
+}
+
 pub struct State {
     /// `None` is the first screen.
     device: Option<usize>,
     section: usize,
+    /// Where the person is going, and since when.
+    next: Option<(f64, Option<usize>, usize)>,
+    coming: Coming,
+    /// It comes from below or from above, as in the menu.
+    upwards: bool,
+    /// The pages change at once, which is easier to test.
+    instant: bool,
+    portraits: Portraits,
     news: News,
     pub accent: Color32,
     mouse: mouse::Page,
@@ -94,6 +116,11 @@ impl State {
         Self {
             device: None,
             section: 0,
+            next: None,
+            coming: Coming::First,
+            upwards: true,
+            instant: cfg!(test),
+            portraits: Portraits::default(),
             news: News::default(),
             accent: accent(),
             mouse: mouse::Page::default(),
@@ -105,12 +132,67 @@ impl State {
         }
     }
 
-    fn open(&mut self, device: Option<usize>) {
-        (self.device, self.section) = (device, 0);
+    fn open(&mut self, device: Option<usize>, section: usize) {
+        let place = |device: Option<usize>| device.map_or(0, |device| device + 1);
+        self.upwards = place(device) >= place(self.device);
+        (self.device, self.section, self.next, self.coming) = (device, section, None, Coming::First);
         self.mouse.edit.rest();
         self.keyboard.open();
         self.controller.rest();
         self.headphones.rest();
+        match device {
+            None => {}
+            Some(MOUSE) => self.mouse.enter(),
+            Some(CONTROLLER) => self.controller.enter(),
+            Some(HEADPHONES) => self.headphones.enter(),
+            Some(EARBUDS) => self.earbuds.enter(),
+            Some(_) => {}
+        }
+        if device.is_some() {
+            self.portraits = Portraits::default();
+        }
+    }
+
+    /// Opens a page once the one on the screen has left.
+    fn go(&mut self, ui: &Ui, device: Option<usize>, section: usize) {
+        if device == self.device || still(ui) || self.instant {
+            self.open(device, section);
+        } else {
+            self.next = Some((ui.input(|input| input.time), device, section));
+            ui.ctx().request_repaint();
+        }
+    }
+
+    /// How much of the page is seen now, and how far it is from its place.
+    fn presence(&mut self, ui: &Ui) -> (f32, f32) {
+        let now = ui.input(|input| input.time);
+        if let Some((since, device, section)) = self.next {
+            let left = 1.0 - ((now - since) / LEAVE) as f32;
+            if left > 0.0 {
+                ui.ctx().request_repaint();
+                return (left, 0.0);
+            }
+            self.open(device, section);
+        }
+        if still(ui) {
+            return (1.0, 0.0);
+        }
+        let time = match self.coming {
+            Coming::First => {
+                self.coming = Coming::Second;
+                0.0
+            }
+            Coming::Second => {
+                self.coming = Coming::Since(now);
+                0.0
+            }
+            Coming::Since(since) => ((now - since) / COME).min(1.0) as f32,
+        };
+        if time < 1.0 {
+            ui.ctx().request_repaint();
+        }
+        let away = (1.0 - time).powi(3);
+        (1.0 - away, away * if self.upwards { 18.0 } else { -18.0 })
     }
 
     pub fn learn(&mut self, news: News) {
@@ -228,37 +310,104 @@ pub fn draw(ui: &mut Ui, state: &mut State, maximized: bool) -> After {
     p.rect_filled(sheet, inside, SHEET);
 
     menu(ui, state, Rect::from_min_max(pos2(sheet.right(), window.top()), window.max));
+    let (seen, away) = state.presence(ui);
+    let start = next_shape(ui);
+    let page = &mut ui.new_child(UiBuilder::new().max_rect(window).id_salt("page"));
+    page.set_opacity(seen);
     match state.device {
-        None => home(ui, state, sheet),
+        None => {
+            state.keyboard.ask_color();
+            let looks = Looks {
+                portraits: &mut state.portraits,
+                colors: (state.news.mouse.black, state.keyboard.finish()),
+            };
+            let (mouse, keyboard, controller) = (&state.news.mouse, &state.keyboard, &state.controller);
+            let shortcuts = |device: usize| shortcuts(device, mouse, keyboard, controller);
+            if let Some((device, section)) = home(page, sheet, &state.news, looks, shortcuts) {
+                state.go(page, Some(device), section);
+            }
+        }
         Some(MOUSE) => {
-            let picture = state.mouse.draw(ui, sheet, &mut state.section, &state.news, state.accent);
+            let picture = state.mouse.draw(page, sheet, &mut state.section, &state.news, state.accent);
             state.picture = Some(Shown::Model(picture));
-            state.mouse.edit.ask(ui, sheet, inside);
+            state.mouse.edit.ask(page, sheet, inside);
         }
         Some(KEYBOARD) => {
             let plugged = state.news.statuses[KEYBOARD].light != Light::Off;
-            let picture = state.keyboard.draw(ui, (sheet, inside), state.section, plugged, state.accent);
+            let picture = state.keyboard.draw(page, (sheet, inside), state.section, plugged, state.accent);
             state.picture = Some(Shown::Desk(picture));
-            state.keyboard.answer(ui, sheet, inside);
+            state.keyboard.answer(page, sheet, inside);
         }
         Some(CONTROLLER) => {
             let plugged = state.news.statuses[CONTROLLER].light != Light::Off;
-            let picture = state.controller.draw(ui, sheet, state.section, plugged, state.accent);
+            let picture = state.controller.draw(page, sheet, state.section, plugged, state.accent);
             state.picture = Some(Shown::Model(picture));
-            state.controller.ask(ui, sheet, inside);
+            state.controller.ask(page, sheet, inside);
         }
         Some(HEADPHONES) => {
             let plugged = state.news.statuses[HEADPHONES].light != Light::Off;
-            let picture = state.headphones.draw(ui, sheet, state.section, plugged, state.accent);
+            let picture = state.headphones.draw(page, sheet, state.section, plugged, state.accent);
             state.picture = Some(Shown::Model(picture));
         }
         Some(_) => {
             let (about, status) = (&DEVICES[EARBUDS], &state.news.statuses[EARBUDS]);
-            let picture = state.earbuds.draw(ui, sheet, about.kind, about.name, status);
+            let picture = state.earbuds.draw(page, sheet, about.kind, about.name, status);
             state.picture = Some(Shown::Model(picture));
         }
     }
+    if away != 0.0 {
+        shift(ui, start, vec2(0.0, away));
+    }
+    focus(ui);
     dots(ui, window)
+}
+
+/// What of each device can be opened from the first screen, and what it has now.
+fn shortcuts(device: usize, mouse: &devices::Mouse, keyboard: &keyboard::Page, controller: &controller::Page) -> Vec<Shortcut> {
+    let one = |section, name, now: String| Shortcut { section, name, now };
+    let count = |count: usize, none: &str, many: &str| match count {
+        0 => none.into(),
+        1 => format!("1 {}", many.trim_end_matches('s')),
+        _ => format!("{count} {many}"),
+    };
+    match (device, &mouse.saved) {
+        (MOUSE, Some(saved)) => {
+            let profile = mouse.profiles.get(mouse.active).cloned().unwrap_or_default();
+            vec![
+                one(mouse::DPI, "DPI", saved.dpi.stages[saved.dpi.active].dpi.to_string()),
+                one(mouse::MACROS, "Macros", count(saved.macros.len(), "Nenhuma", "salvas")),
+                one(mouse::PROFILES, "Perfil", profile),
+                one(mouse::RESPONSE, "Resposta", format!("{} Hz", saved.polling)),
+            ]
+        }
+        (KEYBOARD, _) => {
+            let [keys, macros, lights] = keyboard.summary();
+            vec![
+                one(keyboard::KEYS, "Teclas", keys),
+                one(keyboard::LIGHTS, "Luzes", lights),
+                one(keyboard::MACROS, "Macros", macros),
+            ]
+        }
+        (CONTROLLER, _) => vec![
+            one(controller::TEST, "Teste", "Conferir tudo".into()),
+            one(controller::FUNCTIONS, "Botões", count(controller.changed(), "Normais", "mudados")),
+            one(controller::LIGHT, "Luz e vibração", "Ajustar".into()),
+        ],
+        (HEADPHONES, _) => vec![one(0, "Som", "Equalizador".into()), one(1, "Botões e nome", "Ajustar".into())],
+        _ => Vec::new(),
+    }
+}
+
+/// A ring around what Tab chose, that Enter clicks.
+fn focus(ui: &Ui) {
+    let writing = ui.ctx().egui_wants_keyboard_input();
+    let Some(id) = ui.memory(|memory| memory.focused()).filter(|_| !writing) else {
+        return;
+    };
+    if let Some(response) = ui.ctx().read_response(id) {
+        let p = ui.ctx().layer_painter(response.layer_id);
+        p.rect_stroke(response.rect.expand(2.0), 10, Stroke::new(2.0, tint(ui)), StrokeKind::Inside);
+    }
 }
 
 fn dots(ui: &mut Ui, window: Rect) -> After {
@@ -283,7 +432,7 @@ fn dots(ui: &mut Ui, window: Rect) -> After {
     after
 }
 
-fn light(p: &Painter, at: egui::Pos2, status: &Status) {
+pub fn light(p: &Painter, at: egui::Pos2, status: &Status) {
     let color = match status.light {
         Light::On => GREEN,
         Light::Idle => YELLOW,
@@ -345,13 +494,11 @@ fn menu(ui: &mut Ui, state: &mut State, side: Rect) {
         let area = Rect::from_min_size(pos2(side.left() + 8.0, *y), vec2(side.width() - 16.0, 30.0));
         *y += 30.0;
         let row = ui.interact(area, Id::new(("menu", area.top() as i32)), Sense::click());
-        let (hot, chosen) = (hover(ui, &row), if on { 1.0 } else { 0.0 });
+        let hot = hover(ui, &row);
         let color = if on { TEXT } else { DIM.lerp_to_gamma(TEXT, hot * 0.6) };
-        p.rect_filled(
-            area.shrink2(vec2(0.0, 1.0)),
-            7,
-            WINDOW_SELECTED.gamma_multiply(f32::max(chosen, hot * 0.7)),
-        );
+        if !on {
+            p.rect_filled(area.shrink2(vec2(0.0, 1.0)), 7, WINDOW_SELECTED.gamma_multiply(hot * 0.7));
+        }
         let middle = area.center().y;
         p.text(
             pos2(x + 9.0, middle),
@@ -365,19 +512,30 @@ fn menu(ui: &mut Ui, state: &mut State, side: Rect) {
         row.clicked()
     };
 
+    // What is chosen has a light behind it, that goes from one to the other.
+    let chosen = |name: &str, top: f32, row: usize| {
+        let id = Id::new(("chosen", name));
+        let row = ui.ctx().animate_value_with_time(id, row as f32, 0.16);
+        let area = Rect::from_min_size(pos2(side.left() + 8.0, top + 30.0 * row), vec2(side.width() - 16.0, 30.0));
+        p.rect_filled(area.shrink2(vec2(0.0, 1.0)), 7, WINDOW_SELECTED);
+    };
+
     line(&mut y);
     let mut open = None;
-    if item(ui, &mut y, "Início", "\u{E80F}", state.device.is_none()) {
+    let going = state.next.map_or(state.device, |(_, device, _)| device);
+    chosen("device", y, going.map_or(0, |device| device + 1));
+    if item(ui, &mut y, "Início", "\u{E80F}", going.is_none()) {
         open = Some(None);
     }
     for (i, device) in DEVICES.iter().enumerate() {
-        if item(ui, &mut y, device.kind, device.icon, state.device == Some(i)) {
+        if item(ui, &mut y, device.kind, device.icon, going == Some(i)) {
             open = Some(Some(i));
         }
     }
     let sections = state.device.map_or(&[][..], |device| DEVICES[device].sections);
     if !sections.is_empty() {
         line(&mut y);
+        chosen(DEVICES[state.device.unwrap_or(0)].kind, y, state.section);
     }
     for (i, (label, glyph)) in sections.iter().enumerate() {
         if item(ui, &mut y, label, glyph, state.section == i) {
@@ -393,58 +551,14 @@ fn menu(ui: &mut Ui, state: &mut State, side: Rect) {
         _ => {}
     }
     if let Some(device) = open {
-        state.open(device);
-    }
-}
-
-fn home(ui: &mut Ui, state: &mut State, sheet: Rect) {
-    let p = ui.painter().clone();
-    heading(&p, sheet, "Seus aparelhos", "Escolha um para configurar");
-    let gap = 14.0;
-    // What does not fit goes to the next line.
-    let room = sheet.width() - 2.0 * PAD + gap;
-    let columns = ((room / (190.0 + gap)) as usize).clamp(1, DEVICES.len());
-    let width = (room / columns as f32 - gap).min(320.0);
-    for (i, device) in DEVICES.iter().enumerate() {
-        let (column, line) = ((i % columns) as f32, (i / columns) as f32);
-        let at = sheet.min + vec2(PAD + (width + gap) * column, 88.0 + (190.0 + gap) * line);
-        let card = Rect::from_min_size(at, vec2(width, 190.0));
-        let response = ui.interact(card, Id::new(("card", i)), Sense::click());
-        let fill = CARD.lerp_to_gamma(CARD_HOVER, hover(ui, &response));
-        p.rect(card, 14, fill, Stroke::new(1.0, BORDER), StrokeKind::Inside);
-        let (left, bottom) = (card.left() + 20.0, card.bottom() - 24.0);
-        p.text(
-            pos2(left, card.top() + 40.0),
-            Align2::LEFT_CENTER,
-            device.icon,
-            icon(34.0),
-            state.accent,
-        );
-        p.text(
-            pos2(left, card.top() + 90.0),
-            Align2::LEFT_CENTER,
-            device.kind,
-            semibold(16.0),
-            TEXT,
-        );
-        p.text(pos2(left, card.top() + 113.0), Align2::LEFT_CENTER, device.name, text(13.0), DIM);
-        let status = &state.news.statuses[i];
-        light(&p, pos2(left + 4.0, bottom), status);
-        p.text(pos2(left + 14.0, bottom), Align2::LEFT_CENTER, status.text, text(12.5), DIM);
-        if let Some(level) = status.battery {
-            let right = pos2(card.right() - 20.0, bottom);
-            p.text(right, Align2::RIGHT_CENTER, format!("{level}%"), semibold(13.0), TEXT);
-        }
-        if response.clicked() {
-            state.open(Some(i));
-        }
+        state.go(ui, device, 0);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use egui::{Event, PointerButton, Pos2, RawInput};
+    use egui::{Event, Key, PointerButton, Pos2, RawInput};
     use keyboard::link::tests::sample;
     use serde_json::json;
 
@@ -483,6 +597,63 @@ mod tests {
         }
     }
 
+    /// Takes the pictures of the first screen again.
+    #[test]
+    #[ignore]
+    fn portraits() {
+        let egui = egui::Context::default();
+        fonts(&egui).unwrap();
+        let mut state = State::new();
+        style(&egui, state.accent);
+        let size = [880, (880.0 / crate::portraits::ASPECT) as u32];
+        let mut take = |device: usize, name: &str, change: &dyn Fn(&mut State), seen: umbra_gfx::View| {
+            state.open(Some(device), 0);
+            state.news.statuses[device].light = Light::On;
+            for frame in 0..300 {
+                if frame == 1 {
+                    change(&mut state);
+                }
+                click(&egui, &mut state, pos2(1080.0, 60.0));
+            }
+            let mut shown = state.picture.take().unwrap();
+            match &mut shown {
+                Shown::Model(picture) => (picture.view, picture.size) = (umbra_gfx::View { turn: 0.0, ..seen }, size),
+                Shown::Desk(table) => {
+                    let (s, c) = (seen.azimuth.sin_cos(), seen.polar.sin_cos());
+                    let back = [c.0 * s.0, c.1, c.0 * s.1];
+                    let eye = std::array::from_fn(|i| [-3.4, 0.8, 0.2][i] + back[i] * seen.distance);
+                    state.open(None, 0); // the page also had it
+                    let shot = std::rc::Rc::get_mut(&mut table.shot).unwrap();
+                    shot.camera = umbra_gfx::Camera::at(eye, back, 1.0, crate::portraits::ASPECT, 5.0, 300.0);
+                    table.size = size;
+                }
+            }
+            crate::portraits::tests::take(name, &shown).unwrap();
+        };
+        let view = |azimuth, polar, distance| umbra_gfx::View {
+            azimuth,
+            polar,
+            distance,
+            turn: 0.0,
+        };
+        for (black, name) in [(false, "mouse-white"), (true, "mouse-black")] {
+            take(MOUSE, name, &|state| state.news.mouse.black = black, view(-0.66, 0.8, 32.0));
+        }
+        for color in umbra_keyboard::COLORS {
+            let change = |state: &mut State| {
+                let mut answer = sample(&[], &[]);
+                let known = std::sync::Arc::get_mut(answer.result.as_mut().unwrap().as_mut().unwrap()).unwrap();
+                (known.settings.mode, known.settings.brightness, known.settings.color) = (10, 4, "#ffffff".into());
+                state.keyboard.receive(keyboard::link::Answer { result: Ok(None), color });
+                state.keyboard.receive(keyboard::link::Answer { color, ..answer });
+            };
+            take(KEYBOARD, &format!("keyboard-{color}"), &change, view(-0.26, 0.72, 73.0));
+        }
+        take(CONTROLLER, "controller", &|_| {}, view(0.3, 0.62, 40.0));
+        take(HEADPHONES, "headphones", &|_| {}, view(0.5, 1.3, 64.0));
+        take(EARBUDS, "earbuds", &|_| {}, view(0.36, 1.22, 25.0));
+    }
+
     #[test]
     fn the_earbuds_page_draws_in_both_states() {
         for window in [vec2(1180.0, 740.0), vec2(900.0, 600.0)] {
@@ -493,31 +664,99 @@ mod tests {
                 state.news.statuses[EARBUDS] = Status { light, text, battery };
                 click_in(window, &egui, &mut state, pos2(window.x - 100.0, 288.0));
                 assert_eq!((state.device, state.section), (Some(EARBUDS), 0));
-                assert!(state.picture.take().is_some() && state.orders().is_empty() && !state.busy());
+                assert!(state.picture.take().is_some() && asked(&mut state).is_empty() && !state.busy());
             }
         }
     }
 
-    #[test]
-    fn cards_that_do_not_fit_go_to_the_next_line() {
+    /// What was asked of the devices, without the color the first screen reads from the disk.
+    fn asked(state: &mut State) -> Vec<Order> {
+        let color = |order: &Order| order.to == crate::devices::Device::Keyboard && order.path == keyboard::link::COLOR;
+        state.orders().into_iter().filter(|order| !color(order)).collect()
+    }
+
+    /// The first screen with some devices connected.
+    fn first(window: egui::Vec2, on: &[usize]) -> (egui::Context, State) {
         let egui = egui::Context::default();
         fonts(&egui).unwrap();
         let mut state = State::new();
-        click_in(vec2(900.0, 600.0), &egui, &mut state, pos2(300.0, 400.0));
-        assert_eq!(state.device, Some(EARBUDS));
-        state.open(None);
-        click(&egui, &mut state, pos2(100.0, 400.0));
-        assert_eq!(state.device, Some(EARBUDS));
-        state.open(None);
-        click(&egui, &mut state, pos2(850.0, 200.0));
-        assert_eq!(state.device, Some(HEADPHONES));
+        style(&egui, state.accent);
+        let mut news = News::default();
+        for (device, status) in news.statuses.iter_mut().enumerate() {
+            (status.light, status.text) = match on.contains(&device) {
+                true => (Light::On, "Conectado"),
+                false => (Light::Off, "Desconectado"),
+            };
+        }
+        news.mouse.profiles = vec!["Meu perfil".into()];
+        news.mouse.saved = Some(Default::default());
+        state.learn(news);
+        click_in(window, &egui, &mut state, pos2(500.0, 60.0));
+        (egui, state)
+    }
+
+    #[test]
+    fn the_first_screen_opens_a_device_or_a_part_of_it() {
+        // What is connected comes first, and the others are under it.
+        let window = vec2(1180.0, 740.0);
+        let (egui, mut state) = first(window, &[MOUSE, CONTROLLER]);
+        for (at, place) in [
+            (pos2(100.0, 250.0), (Some(MOUSE), 0)),
+            (pos2(700.0, 250.0), (Some(CONTROLLER), 0)),
+            (pos2(100.0, 540.0), (Some(MOUSE), mouse::DPI)),
+            (pos2(250.0, 540.0), (Some(MOUSE), mouse::MACROS)),
+            (pos2(700.0, 540.0), (Some(CONTROLLER), controller::FUNCTIONS)),
+            (pos2(100.0, 670.0), (Some(KEYBOARD), 0)),
+            (pos2(400.0, 670.0), (Some(HEADPHONES), 0)),
+        ] {
+            click(&egui, &mut state, at);
+            assert_eq!((state.device, state.section), place, "{at}");
+            state.open(None, 0);
+        }
+        // With nothing connected they are all in the same place.
+        let (egui, mut state) = first(window, &[]);
+        click(&egui, &mut state, pos2(100.0, 160.0));
+        assert_eq!(state.device, Some(MOUSE));
+    }
+
+    #[test]
+    fn the_keys_alone_open_a_device() {
+        let (egui, mut state) = first(vec2(1180.0, 740.0), &[MOUSE]);
+        let key = |key| Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Default::default(),
+        };
+        let press = |state: &mut State, one| {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1180.0, 740.0))),
+                events: vec![key(one)],
+                ..Default::default()
+            };
+            let _ = egui.run_ui(input, |root| _ = draw(root, state, false));
+        };
+        press(&mut state, Key::Tab);
+        press(&mut state, Key::Tab); // "Início" and then "Mouse"
+        press(&mut state, Key::Enter);
+        assert_eq!(state.device, Some(MOUSE));
+    }
+
+    #[test]
+    fn a_page_leaves_before_the_next_one_comes() {
+        let (egui, mut state) = first(vec2(1180.0, 740.0), &[MOUSE]);
+        state.instant = false;
+        click(&egui, &mut state, pos2(1080.0, 168.0));
+        assert!(state.device.is_none() && state.next.is_some());
+        wait(&egui, &mut state);
+        assert!(state.device == Some(MOUSE) && state.next.is_none());
+        assert!(matches!(state.coming, Coming::Since(_)));
     }
 
     #[test]
     fn menu_cards_and_dots_answer_to_clicks() {
-        let egui = egui::Context::default();
-        fonts(&egui).unwrap();
-        let mut state = State::new();
+        let (egui, mut state) = first(vec2(1180.0, 740.0), &[KEYBOARD]);
         click(&egui, &mut state, pos2(1080.0, 168.0));
         assert_eq!((state.device, state.section), (Some(0), 0));
         click(&egui, &mut state, pos2(1080.0, 365.0));
@@ -586,6 +825,7 @@ mod tests {
         mouse.applied = mouse.saved.clone();
         state.news.statuses[0].light = Light::On;
         click(&egui, &mut state, pos2(1080.0, 168.0));
+        asked(&mut state);
         (egui, state)
     }
 
