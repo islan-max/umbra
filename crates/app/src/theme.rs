@@ -1,8 +1,11 @@
 //! Measures, colors and fonts, in the shape of the Kraken settings panel.
-use std::sync::Arc;
+use std::os::windows::io::AsRawHandle;
+use std::sync::{Arc, OnceLock};
 
 use egui::style::{ScrollStyle, TextCursorStyle};
 use egui::{Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Stroke, TextStyle, Vec2};
+use windows::Win32::Foundation::{CloseHandle, HANDLE};
+use windows::Win32::System::Memory::{CreateFileMappingW, FILE_MAP_READ, MapViewOfFile, PAGE_READONLY};
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_BINARY, RegGetValueW};
 use windows::core::w;
 
@@ -98,18 +101,40 @@ pub fn style(egui: &egui::Context, accent: Color32) {
     });
 }
 
+/// A file seen as memory. Only what is used of it is read, and Windows shares that with the other programs. It
+/// stays for as long as the program does.
+fn mapped(path: &str) -> std::io::Result<&'static [u8]> {
+    let file = std::fs::File::open(path)?;
+    let size = file.metadata()?.len() as usize;
+    unsafe {
+        let map = CreateFileMappingW(HANDLE(file.as_raw_handle()), None, PAGE_READONLY, 0, 0, None)?;
+        let view = MapViewOfFile(map, FILE_MAP_READ, 0, 0, 0);
+        let _ = CloseHandle(map); // the view keeps it
+        match view.Value.is_null() {
+            true => Err(std::io::Error::last_os_error()),
+            false => Ok(std::slice::from_raw_parts(view.Value.cast(), size)),
+        }
+    }
+}
+
 /// The fonts of Windows itself; nothing is embedded.
 pub fn fonts(egui: &egui::Context) -> std::io::Result<()> {
-    let folder = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()) + r"\Fonts\";
-    let read = |file: &str| std::fs::read(folder.clone() + file);
+    // The screen starts over when the graphics card does, with the same fonts.
+    static FILES: OnceLock<[&[u8]; 3]> = OnceLock::new();
+    let files = match FILES.get() {
+        Some(files) => files,
+        None => {
+            let folder = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()) + r"\Fonts\";
+            let read = |file: &str| mapped(&(folder.clone() + file));
+            // Windows 11, then Windows 10.
+            let icons = read("SegoeIcons.ttf").or_else(|_| read("segmdl2.ttf"))?;
+            let files = [read("segoeui.ttf")?, read("seguisb.ttf")?, icons];
+            FILES.get_or_init(|| files)
+        }
+    };
     let mut fonts = FontDefinitions::empty();
-    for (name, bytes) in [
-        ("text", read("segoeui.ttf")?),
-        ("semibold", read("seguisb.ttf")?),
-        // Windows 11, then Windows 10.
-        ("icons", read("SegoeIcons.ttf").or_else(|_| read("segmdl2.ttf"))?),
-    ] {
-        fonts.font_data.insert(name.into(), Arc::new(FontData::from_owned(bytes)));
+    for (name, bytes) in ["text", "semibold", "icons"].into_iter().zip(files) {
+        fonts.font_data.insert(name.into(), Arc::new(FontData::from_static(bytes)));
         fonts.families.insert(FontFamily::Name(name.into()), vec![name.into()]);
     }
     for family in [FontFamily::Proportional, FontFamily::Monospace] {

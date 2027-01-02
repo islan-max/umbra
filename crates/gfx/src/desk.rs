@@ -13,6 +13,8 @@ use crate::view::{Camera, Matrix, Vec3, look_at, mul, sub, unit};
 
 /// Side of the shadow maps, in pixels. The shader knows it too.
 const SHADOW: u32 = 2048;
+/// The open key is small, so less is enough.
+const OPEN_SHADOW: u32 = 1024;
 /// What is behind clear plastic where there is nothing: half light, as in the first version of the scene.
 const BEHIND: f32 = 0.6726;
 /// The light of the room: 9 squares, one under the other.
@@ -592,6 +594,10 @@ impl Desk {
         }
     }
 
+    pub fn sizes(&self) -> [usize; 2] {
+        [&self.looks, &self.points].map(|one| one.as_ref().map_or(0, |one| one.1))
+    } // TEMP
+
     /// The picture with this size, in pixels. Nothing is drawn if it would come out the same.
     pub fn picture(&mut self, models: [Option<&Model>; 2], shot: &Rc<Shot>, size: [u32; 2]) -> Result<&ID3D11ShaderResourceView> {
         if self.target.as_ref().is_none_or(|target| target.size != size) {
@@ -634,7 +640,7 @@ impl Desk {
             self.data[1] = Some(fixed(&self.device, model.data)?);
         }
         if self.open.is_none() {
-            self.open = Some((shadow_map(&self.device, SHADOW)?, Target::new(&self.device, size)?));
+            self.open = Some((shadow_map(&self.device, OPEN_SHADOW)?, Target::new(&self.device, size)?));
         }
         Ok(())
     }
@@ -666,7 +672,7 @@ impl Desk {
             context.PSSetSamplers(0, Some(&self.samplers));
 
             if self.drawn.as_ref().is_none_or(|drawn| !same_shadow(drawn, shot)) {
-                self.cast(&self.frame, &self.shadow.0);
+                self.cast(&self.frame, &self.shadow.0, SHADOW);
                 self.shapes(models, &looks.casters[0], |_| true);
                 self.bends(shot, looks, &shaders.soft_caster, |soft| soft.paint.casts);
             }
@@ -693,7 +699,7 @@ impl Desk {
                     ..sun
                 };
                 self.write(&self.open_frame, &frame);
-                self.cast(&self.open_frame, &shadow.0);
+                self.cast(&self.open_frame, &shadow.0, OPEN_SHADOW);
                 self.shapes(models, &looks.casters[1], |_| true);
             }
 
@@ -748,13 +754,13 @@ impl Desk {
     }
 
     /// The next shapes go to a shadow map.
-    unsafe fn cast(&self, frame: &ID3D11Buffer, map: &ID3D11DepthStencilView) {
+    unsafe fn cast(&self, frame: &ID3D11Buffer, map: &ID3D11DepthStencilView, side: u32) {
         let context = &self.context;
         unsafe {
             context.VSSetConstantBuffers(0, Some(&[Some(frame.clone())]));
             context.ClearDepthStencilView(map, D3D11_CLEAR_DEPTH.0, 1.0, 0);
             context.OMSetRenderTargets(None, map);
-            context.RSSetViewports(Some(&[area([SHADOW; 2], [0; 2])]));
+            context.RSSetViewports(Some(&[area([side; 2], [0; 2])]));
             context.VSSetShader(&self.shaders.caster, None);
             context.PSSetShader(None, None);
         }
