@@ -9,7 +9,7 @@ use crate::earbuds;
 use crate::headphones;
 use crate::keyboard;
 use crate::mouse;
-use crate::stage::Picture;
+use crate::stage::Shown;
 use crate::steps::{Listen, Press};
 use crate::theme::*;
 use crate::widgets::hover;
@@ -86,7 +86,7 @@ pub struct State {
     headphones: headphones::Page,
     earbuds: earbuds::Page,
     /// The 3D model that goes on the screen, if there is one.
-    pub picture: Option<Picture>,
+    pub picture: Option<Shown>,
 }
 
 impl State {
@@ -176,6 +176,11 @@ impl State {
         }
     }
 
+    /// The person typed something that no one asked for. Says if the screen changes.
+    pub fn typed(&mut self, key: u8, down: bool) -> bool {
+        self.device == Some(KEYBOARD) && self.keyboard.typed(key, down)
+    }
+
     /// A device is receiving something that should not stop in the middle.
     pub fn busy(&self) -> bool {
         self.mouse.edit.busy || self.keyboard.busy() || self.controller.busy() || self.headphones.busy()
@@ -227,29 +232,30 @@ pub fn draw(ui: &mut Ui, state: &mut State, maximized: bool) -> After {
         None => home(ui, state, sheet),
         Some(MOUSE) => {
             let picture = state.mouse.draw(ui, sheet, &mut state.section, &state.news, state.accent);
-            state.picture = Some(picture);
+            state.picture = Some(Shown::Model(picture));
             state.mouse.edit.ask(ui, sheet, inside);
         }
         Some(KEYBOARD) => {
             let plugged = state.news.statuses[KEYBOARD].light != Light::Off;
-            let picture = state.keyboard.draw(ui, sheet, state.section, plugged, state.accent);
-            state.picture = Some(picture);
+            let picture = state.keyboard.draw(ui, (sheet, inside), state.section, plugged, state.accent);
+            state.picture = Some(Shown::Desk(picture));
             state.keyboard.answer(ui, sheet, inside);
         }
         Some(CONTROLLER) => {
             let plugged = state.news.statuses[CONTROLLER].light != Light::Off;
             let picture = state.controller.draw(ui, sheet, state.section, plugged, state.accent);
-            state.picture = Some(picture);
+            state.picture = Some(Shown::Model(picture));
             state.controller.ask(ui, sheet, inside);
         }
         Some(HEADPHONES) => {
             let plugged = state.news.statuses[HEADPHONES].light != Light::Off;
             let picture = state.headphones.draw(ui, sheet, state.section, plugged, state.accent);
-            state.picture = Some(picture);
+            state.picture = Some(Shown::Model(picture));
         }
         Some(_) => {
             let (about, status) = (&DEVICES[EARBUDS], &state.news.statuses[EARBUDS]);
-            state.picture = Some(state.earbuds.draw(ui, sheet, about.kind, about.name, status));
+            let picture = state.earbuds.draw(ui, sheet, about.kind, about.name, status);
+            state.picture = Some(Shown::Model(picture));
         }
     }
     dots(ui, window)
@@ -458,6 +464,13 @@ mod tests {
         result
     }
 
+    fn portrait(state: &mut State) -> crate::stage::Picture {
+        match state.picture.take() {
+            Some(Shown::Model(picture)) => picture,
+            _ => panic!("no model"),
+        }
+    }
+
     #[test]
     fn the_earbuds_page_draws_in_both_states() {
         for window in [vec2(1180.0, 740.0), vec2(900.0, 600.0)] {
@@ -514,7 +527,7 @@ mod tests {
         let mut state = State::new();
         assert!(state.picture.is_none());
         click(&egui, &mut state, pos2(1080.0, 168.0));
-        let picture = state.picture.take().unwrap();
+        let picture = portrait(&mut state);
         assert!(picture.look.tints.is_empty() && picture.view.turn == 0.0);
         assert_eq!(picture.size, [968, 614]);
 
@@ -543,7 +556,7 @@ mod tests {
         let mut turns = Vec::new();
         for _ in 0..15 {
             click(&egui, &mut state, pos2(5.0, 5.0));
-            turns.push(state.picture.take().unwrap().view.turn);
+            turns.push(portrait(&mut state).view.turn);
         }
         assert!(turns.is_sorted() && turns[0] < 0.5, "{turns:?}");
         assert_eq!(turns.last(), Some(&1.0));
@@ -769,9 +782,9 @@ mod tests {
         assert!(!state.listening() && state.meter().is_none());
     }
     /// Where some keys of the drawing and the parts of the strip are, in the usual window.
-    const CAPS: Pos2 = pos2(187.0, 258.0);
-    const KEY_A: Pos2 = pos2(247.0, 258.0);
-    const KEY_D: Pos2 = pos2(334.0, 258.0);
+    const CAPS: Pos2 = pos2(301.0, 223.0);
+    const KEY_A: Pos2 = pos2(355.0, 219.0);
+    const KEY_D: Pos2 = pos2(433.0, 213.0);
 
     fn section(row: usize) -> Pos2 {
         pos2(1080.0, 335.0 + 30.0 * row as f32)
@@ -791,7 +804,9 @@ mod tests {
         assert!(state.orders().is_empty() && !state.busy()); // asked only once
         state.keyboard.receive(sample(&[], &[]));
         click(&egui, &mut state, section(row));
-        wait(&egui, &mut state);
+        for _ in 0..6 {
+            wait(&egui, &mut state); // the keyboard lands
+        }
         assert_eq!(state.section, row);
         (egui, state)
     }

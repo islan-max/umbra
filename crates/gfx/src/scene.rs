@@ -11,8 +11,8 @@ use crate::view::{Camera, Matrix, Vec3, View, look_at, mul, turned};
 const SHADOW: u32 = 1024;
 const SAMPLES: u32 = 4;
 /// The picture is drawn in pieces, so the memory for its smooth edges does not grow with the window.
-const PIECE: [u32; 2] = [1024, 512];
-const COLOR: DXGI_FORMAT = DXGI_FORMAT_R8G8B8A8_UNORM;
+pub(crate) const PIECE: [u32; 2] = [1024, 512];
+pub(crate) const COLOR: DXGI_FORMAT = DXGI_FORMAT_R8G8B8A8_UNORM;
 /// Where the main light is.
 const LAMP: Vec3 = [-9.0, 20.0, 7.0];
 /// What it lights: everything within 10 cm of the middle, from 4 to 44 cm away from it.
@@ -28,6 +28,8 @@ macro_rules! shader {
         include_bytes!(concat!(env!("OUT_DIR"), "/", $name))
     };
 }
+
+pub(crate) use shader;
 
 /// A part that takes another color, and glows with it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -82,17 +84,17 @@ struct PartData {
 }
 
 /// Where each piece is drawn: several samples for each pixel, which end up in `flat`.
-struct Easel {
-    smooth: ID3D11Texture2D,
-    paint: ID3D11RenderTargetView,
-    depth: ID3D11DepthStencilView,
-    flat: ID3D11Texture2D,
+pub(crate) struct Easel {
+    pub smooth: ID3D11Texture2D,
+    pub paint: ID3D11RenderTargetView,
+    pub depth: ID3D11DepthStencilView,
+    pub flat: ID3D11Texture2D,
 }
 
-struct Target {
-    size: [u32; 2],
-    texture: ID3D11Texture2D,
-    picture: ID3D11ShaderResourceView,
+pub(crate) struct Target {
+    pub size: [u32; 2],
+    pub texture: ID3D11Texture2D,
+    pub picture: ID3D11ShaderResourceView,
 }
 
 pub struct Scene {
@@ -115,13 +117,13 @@ pub struct Scene {
 }
 
 /// Runs a call of Direct3D that writes what it made into a place it is given.
-fn made<T>(call: impl FnOnce(Option<*mut Option<T>>) -> Result<()>) -> Result<T> {
+pub(crate) fn made<T>(call: impl FnOnce(Option<*mut Option<T>>) -> Result<()>) -> Result<T> {
     let mut out = None;
     call(Some(&mut out))?;
     Ok(out.expect("Direct3D said it was made"))
 }
 
-fn constants<T>(device: &ID3D11Device) -> Result<ID3D11Buffer> {
+pub(crate) fn constants<T>(device: &ID3D11Device) -> Result<ID3D11Buffer> {
     let about = D3D11_BUFFER_DESC {
         ByteWidth: size_of::<T>() as u32,
         BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32,
@@ -130,7 +132,28 @@ fn constants<T>(device: &ID3D11Device) -> Result<ID3D11Buffer> {
     made(|out| unsafe { device.CreateBuffer(&about, None, out) })
 }
 
-fn texture(device: &ID3D11Device, [width, height]: [u32; 2], format: DXGI_FORMAT, samples: u32, bind: i32) -> Result<ID3D11Texture2D> {
+/// Points and triangles that never change.
+pub(crate) fn fixed<T>(device: &ID3D11Device, data: &[T]) -> Result<ID3D11Buffer> {
+    let about = D3D11_BUFFER_DESC {
+        ByteWidth: size_of_val(data) as u32,
+        Usage: D3D11_USAGE_IMMUTABLE,
+        BindFlags: (D3D11_BIND_VERTEX_BUFFER.0 | D3D11_BIND_INDEX_BUFFER.0) as u32,
+        ..Default::default()
+    };
+    let bytes = D3D11_SUBRESOURCE_DATA {
+        pSysMem: data.as_ptr().cast(),
+        ..Default::default()
+    };
+    made(|out| unsafe { device.CreateBuffer(&about, Some(&bytes), out) })
+}
+
+pub(crate) fn texture(
+    device: &ID3D11Device,
+    [width, height]: [u32; 2],
+    format: DXGI_FORMAT,
+    samples: u32,
+    bind: i32,
+) -> Result<ID3D11Texture2D> {
     let about = D3D11_TEXTURE2D_DESC {
         Width: width,
         Height: height,
@@ -147,15 +170,68 @@ fn texture(device: &ID3D11Device, [width, height]: [u32; 2], format: DXGI_FORMAT
     made(|out| unsafe { device.CreateTexture2D(&about, None, out) })
 }
 
+/// A picture of how far everything is from the light: to write and to read.
+pub(crate) fn shadow_map(device: &ID3D11Device, side: u32) -> Result<(ID3D11DepthStencilView, ID3D11ShaderResourceView)> {
+    let bind = D3D11_BIND_DEPTH_STENCIL.0 | D3D11_BIND_SHADER_RESOURCE.0;
+    let map = texture(device, [side; 2], DXGI_FORMAT_R16_TYPELESS, 1, bind)?;
+    let write = D3D11_DEPTH_STENCIL_VIEW_DESC {
+        Format: DXGI_FORMAT_D16_UNORM,
+        ViewDimension: D3D11_DSV_DIMENSION_TEXTURE2D,
+        ..Default::default()
+    };
+    let read = D3D11_SHADER_RESOURCE_VIEW_DESC {
+        Format: DXGI_FORMAT_R16_UNORM,
+        ViewDimension: D3D_SRV_DIMENSION_TEXTURE2D,
+        Anonymous: D3D11_SHADER_RESOURCE_VIEW_DESC_0 {
+            Texture2D: D3D11_TEX2D_SRV {
+                MostDetailedMip: 0,
+                MipLevels: 1,
+            },
+        },
+    };
+    Ok((
+        made(|out| unsafe { device.CreateDepthStencilView(&map, Some(&write), out) })?,
+        made(|out| unsafe { device.CreateShaderResourceView(&map, Some(&read), out) })?,
+    ))
+}
+
+/// Both sides of every triangle.
+pub(crate) const SOLID: D3D11_RASTERIZER_DESC = D3D11_RASTERIZER_DESC {
+    FillMode: D3D11_FILL_SOLID,
+    CullMode: D3D11_CULL_NONE,
+    FrontCounterClockwise: windows::core::BOOL(1),
+    DepthBias: 0,
+    DepthBiasClamp: 0.0,
+    SlopeScaledDepthBias: 0.0,
+    DepthClipEnable: windows::core::BOOL(1),
+    ScissorEnable: windows::core::BOOL(0),
+    MultisampleEnable: windows::core::BOOL(1),
+    AntialiasedLineEnable: windows::core::BOOL(0),
+};
+
+/// How the shadow map is compared: everything out of it is lit.
+pub(crate) const COMPARE: D3D11_SAMPLER_DESC = D3D11_SAMPLER_DESC {
+    Filter: D3D11_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT,
+    AddressU: D3D11_TEXTURE_ADDRESS_BORDER,
+    AddressV: D3D11_TEXTURE_ADDRESS_BORDER,
+    AddressW: D3D11_TEXTURE_ADDRESS_BORDER,
+    MipLODBias: 0.0,
+    MaxAnisotropy: 0,
+    ComparisonFunc: D3D11_COMPARISON_LESS_EQUAL,
+    BorderColor: [1.0; 4],
+    MinLOD: 0.0,
+    MaxLOD: 0.0,
+};
+
 /// Screen color to light.
-fn linear(color: [u8; 3]) -> Vec3 {
+pub(crate) fn linear(color: [u8; 3]) -> Vec3 {
     color.map(|c| {
         let c = c as f32 / 255.0;
         if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
     })
 }
 
-fn area([width, height]: [u32; 2], [x, y]: [u32; 2]) -> D3D11_VIEWPORT {
+pub(crate) fn area([width, height]: [u32; 2], [x, y]: [u32; 2]) -> D3D11_VIEWPORT {
     D3D11_VIEWPORT {
         TopLeftX: -(x as f32),
         TopLeftY: -(y as f32),
@@ -167,9 +243,9 @@ fn area([width, height]: [u32; 2], [x, y]: [u32; 2]) -> D3D11_VIEWPORT {
 }
 
 impl Easel {
-    fn new(device: &ID3D11Device) -> Result<Self> {
+    pub fn new(device: &ID3D11Device, depth: DXGI_FORMAT) -> Result<Self> {
         let smooth = texture(device, PIECE, COLOR, SAMPLES, D3D11_BIND_RENDER_TARGET.0)?;
-        let depth = texture(device, PIECE, DXGI_FORMAT_D16_UNORM, SAMPLES, D3D11_BIND_DEPTH_STENCIL.0)?;
+        let depth = texture(device, PIECE, depth, SAMPLES, D3D11_BIND_DEPTH_STENCIL.0)?;
         unsafe {
             Ok(Self {
                 paint: made(|out| device.CreateRenderTargetView(&smooth, None, out))?,
@@ -182,7 +258,7 @@ impl Easel {
 }
 
 impl Target {
-    fn new(device: &ID3D11Device, size: [u32; 2]) -> Result<Self> {
+    pub fn new(device: &ID3D11Device, size: [u32; 2]) -> Result<Self> {
         let texture = texture(device, size, COLOR, 1, D3D11_BIND_SHADER_RESOURCE.0)?;
         Ok(Self {
             size,
@@ -201,50 +277,6 @@ impl Scene {
             InputSlotClass: D3D11_INPUT_PER_VERTEX_DATA,
             ..Default::default()
         };
-        let solid = D3D11_RASTERIZER_DESC {
-            FillMode: D3D11_FILL_SOLID,
-            CullMode: D3D11_CULL_NONE,
-            FrontCounterClockwise: true.into(),
-            DepthClipEnable: true.into(),
-            MultisampleEnable: true.into(),
-            ..Default::default()
-        };
-        let compare = D3D11_SAMPLER_DESC {
-            Filter: D3D11_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT,
-            AddressU: D3D11_TEXTURE_ADDRESS_BORDER,
-            AddressV: D3D11_TEXTURE_ADDRESS_BORDER,
-            AddressW: D3D11_TEXTURE_ADDRESS_BORDER,
-            BorderColor: [1.0; 4],
-            ComparisonFunc: D3D11_COMPARISON_LESS_EQUAL,
-            ..Default::default()
-        };
-        let data = D3D11_BUFFER_DESC {
-            ByteWidth: model.data.len() as u32,
-            Usage: D3D11_USAGE_IMMUTABLE,
-            BindFlags: (D3D11_BIND_VERTEX_BUFFER.0 | D3D11_BIND_INDEX_BUFFER.0) as u32,
-            ..Default::default()
-        };
-        let bytes = D3D11_SUBRESOURCE_DATA {
-            pSysMem: model.data.as_ptr().cast(),
-            ..Default::default()
-        };
-        let bind = D3D11_BIND_DEPTH_STENCIL.0 | D3D11_BIND_SHADER_RESOURCE.0;
-        let map = texture(device, [SHADOW; 2], DXGI_FORMAT_R16_TYPELESS, 1, bind)?;
-        let write = D3D11_DEPTH_STENCIL_VIEW_DESC {
-            Format: DXGI_FORMAT_D16_UNORM,
-            ViewDimension: D3D11_DSV_DIMENSION_TEXTURE2D,
-            ..Default::default()
-        };
-        let read = D3D11_SHADER_RESOURCE_VIEW_DESC {
-            Format: DXGI_FORMAT_R16_UNORM,
-            ViewDimension: D3D_SRV_DIMENSION_TEXTURE2D,
-            Anonymous: D3D11_SHADER_RESOURCE_VIEW_DESC_0 {
-                Texture2D: D3D11_TEX2D_SRV {
-                    MostDetailedMip: 0,
-                    MipLevels: 1,
-                },
-            },
-        };
         let vertex = |code: &[u8]| made(|out| unsafe { device.CreateVertexShader(code, None, out) });
         let pixel = |code: &[u8]| made(|out| unsafe { device.CreatePixelShader(code, None, out) });
         let elements = [input(s!("POSITION"), 0), input(s!("NORMAL"), 1)];
@@ -254,16 +286,13 @@ impl Scene {
                 part: (vertex(shader!("part.vs"))?, pixel(shader!("part.ps"))?),
                 floor: (vertex(shader!("floor.vs"))?, pixel(shader!("floor.ps"))?),
                 caster: vertex(shader!("caster.vs"))?,
-                solid: made(|out| device.CreateRasterizerState(&solid, out))?,
-                compare: made(|out| device.CreateSamplerState(&compare, out))?,
-                shadow: (
-                    made(|out| device.CreateDepthStencilView(&map, Some(&write), out))?,
-                    made(|out| device.CreateShaderResourceView(&map, Some(&read), out))?,
-                ),
-                data: made(|out| device.CreateBuffer(&data, Some(&bytes), out))?,
+                solid: made(|out| device.CreateRasterizerState(&SOLID, out))?,
+                compare: made(|out| device.CreateSamplerState(&COMPARE, out))?,
+                shadow: shadow_map(device, SHADOW)?,
+                data: fixed(device, model.data)?,
                 frame: constants::<FrameData>(device)?,
                 parts: model.parts.iter().map(|_| constants::<PartData>(device)).collect::<Result<_>>()?,
-                easel: Easel::new(device)?,
+                easel: Easel::new(device, DXGI_FORMAT_D16_UNORM)?,
                 target: None,
                 drawn: None,
                 device: device.clone(),

@@ -46,7 +46,11 @@ pub fn turned(by: Vec3, pivot: Vec3) -> Matrix {
     m
 }
 
-fn transform([x, y, z]: Vec3, m: &Matrix) -> [f32; 4] {
+pub fn moved([x, y, z]: Vec3) -> Matrix {
+    [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [x, y, z, 1.0]]
+}
+
+pub fn transform([x, y, z]: Vec3, m: &Matrix) -> [f32; 4] {
     std::array::from_fn(|c| x * m[0][c] + y * m[1][c] + z * m[2][c] + m[3][c])
 }
 
@@ -75,8 +79,11 @@ pub struct View {
     pub turn: f32,
 }
 
+#[derive(Clone)]
 pub struct Camera {
-    pub(crate) eye: Vec3,
+    pub eye: Vec3,
+    /// Its right, its up and where its back is.
+    pub axes: [Vec3; 3],
     /// World to screen.
     pub(crate) screen: Matrix,
     /// Model to world.
@@ -97,12 +104,6 @@ impl Camera {
         let eye = [back[0] * view.distance, target + back[1] * view.distance, back[2] * view.distance];
         let zoom = narrowed(aspect) / LENS;
         let (near, far) = ((view.distance - 16.0).max(1.0), view.distance + 30.0);
-        let lens = [
-            [zoom / aspect, 0.0, 0.0, 0.0],
-            [0.0, zoom, 0.0, 0.0],
-            [0.0, 0.0, far / (near - far), -1.0],
-            [0.0, 0.0, near * far / (near - far), 0.0],
-        ];
         let angle = view.turn * std::f32::consts::PI;
         let (s, c) = angle.sin_cos();
         let world = [
@@ -112,10 +113,32 @@ impl Camera {
             [s * middle, middle - c * middle + s * 2.5, 0.0, 1.0],
         ];
         Self {
-            eye,
-            screen: mul(look_at(eye, back), lens),
             world,
+            ..Self::at(eye, back, zoom * LENS, aspect, near, far)
         }
+    }
+
+    /// From `eye`, looking against `back`. Shows what is from `near` to `far` centimeters away.
+    pub fn at(eye: Vec3, back: Vec3, zoom: f32, aspect: f32, near: f32, far: f32) -> Self {
+        let zoom = zoom / LENS;
+        let lens = [
+            [zoom / aspect, 0.0, 0.0, 0.0],
+            [0.0, zoom, 0.0, 0.0],
+            [0.0, 0.0, far / (near - far), -1.0],
+            [0.0, 0.0, near * far / (near - far), 0.0],
+        ];
+        let look = look_at(eye, back);
+        Self {
+            eye,
+            axes: [0, 1, 2].map(|c| [look[0][c], look[1][c], look[2][c]]),
+            screen: mul(look, lens),
+            world: moved([0.0; 3]),
+        }
+    }
+
+    /// Half of what it sees up and down at a distance of 1.
+    pub fn tall(zoom: f32) -> f32 {
+        LENS / zoom
     }
 
     /// Where a point of the model is in the picture, from 0 to 1.
@@ -126,7 +149,7 @@ impl Camera {
     }
 
     /// The line of sight through a place in the picture, as the model sees it: where it starts and its direction.
-    pub(crate) fn ray(&self, [x, y]: [f32; 2]) -> (Vec3, Vec3) {
+    pub fn ray(&self, [x, y]: [f32; 2]) -> (Vec3, Vec3) {
         // The columns of the screen matrix are its right, up and forward directions, stretched by the lens.
         let axis = |c: usize| [self.screen[0][c], self.screen[1][c], self.screen[2][c]];
         let (right, up, ahead) = (axis(0), axis(1), axis(3));

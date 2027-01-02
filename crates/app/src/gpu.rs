@@ -8,7 +8,7 @@ use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::*;
 use windows::core::{Interface, Result};
 
-use crate::stage::{Picture, Stage};
+use crate::stage::{Shown, Stage};
 
 pub struct Gpu {
     device: ID3D11Device,
@@ -105,7 +105,7 @@ impl Gpu {
         }
     }
 
-    pub fn show(&mut self, egui: &egui::Context, mut output: RendererOutput, picture: Option<Picture>) -> Result<()> {
+    pub fn show(&mut self, egui: &egui::Context, mut output: RendererOutput, picture: Option<Shown>) -> Result<()> {
         if let Some(picture) = picture {
             if self.stage.as_ref().is_none_or(|stage| !stage.shows(&picture)) {
                 self.rest();

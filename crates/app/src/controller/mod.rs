@@ -258,7 +258,7 @@ impl Page {
         };
         let area = area.round_to_pixels(scale);
         let p = ui.painter().with_clip_rect(sheet);
-        stage::place(&p, area);
+        stage::place(&p, area, 0);
         heading(&p, sheet, SECTIONS[section].0, SECTIONS[section].1);
         let stage = ui.interact(area, Id::new("controller"), Sense::click_and_drag());
         self.orbit.follow(ui, &stage, 1.5, VIEWS[section]);

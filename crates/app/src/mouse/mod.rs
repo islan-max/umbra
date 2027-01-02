@@ -226,7 +226,7 @@ impl Page {
             ui.ctx().set_cursor_icon(CursorIcon::Grab);
         }
 
-        stage::place(&p, area);
+        stage::place(&p, area, 0);
         let labeled = self.section == 0 && free.width() >= ROOM;
         let labels = ui.ctx().animate_bool_with_time(Id::new("labels"), labeled, 0.2);
         if labeled || labels > 0.0 {

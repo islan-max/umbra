@@ -214,17 +214,21 @@ impl Umbra {
         if let WindowEvent::KeyboardInput {
             event: key, is_synthetic, ..
         } = &event
-            && self.state.listening()
         {
-            if let PhysicalKey::Code(code) = key.physical_key
-                && let Some(number) = names::number(code)
-                && !key.repeat
-                && !is_synthetic
-            {
-                self.state.hear(number, key.state.is_pressed());
+            let number = match key.physical_key {
+                PhysicalKey::Code(code) if !key.repeat && !is_synthetic => names::number(code),
+                _ => None,
+            };
+            if self.state.listening() {
+                if let Some(number) = number {
+                    self.state.hear(number, key.state.is_pressed());
+                    self.window.request_redraw();
+                }
+                return Ok(After::Nothing);
+            }
+            if number.is_some_and(|number| self.state.typed(number, key.state.is_pressed())) {
                 self.window.request_redraw();
             }
-            return Ok(After::Nothing);
         }
         let response = screen.input.on_window_event(&self.window, &event);
         match event {

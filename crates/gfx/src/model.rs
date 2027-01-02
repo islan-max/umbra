@@ -164,6 +164,14 @@ impl Model {
         Some(model)
     }
 
+    pub fn count(&self) -> usize {
+        self.parts.len()
+    }
+
+    pub fn name(&self, part: usize) -> &str {
+        &self.parts[part].name
+    }
+
     pub fn part(&self, name: &str) -> Option<usize> {
         self.parts.iter().position(|part| part.name == name)
     }
@@ -195,25 +203,51 @@ impl Model {
         self.points.iter().find(|(known, _)| known == name).map(|&(_, at)| at)
     }
 
+    /// Name, color, roughness and metal of what a part is made of.
+    pub fn material(&self, part: usize) -> (&str, Vec3, f32, f32) {
+        let Material { name, surface, .. } = &self.parts[part].material;
+        let [r, g, b, _] = surface.base_color_factor;
+        (name, [r, g, b], surface.roughness_factor, surface.metallic_factor)
+    }
+
+    /// How much bigger a part is than in the file.
+    pub fn size(&self, part: usize) -> f32 {
+        self.parts[part].scale
+    }
+
+    /// Parts with the same number have the same shape, in different places.
+    pub fn shape_id(&self, part: usize) -> usize {
+        self.parts[part].positions
+    }
+
+    /// The corners of a part, and which of them make each triangle.
+    pub fn shape(&self, part: usize) -> (Vec<Vec3>, Vec<u16>) {
+        let part = &self.parts[part];
+        let number = |at: usize| u16::from_le_bytes([self.data[at], self.data[at + 1]]);
+        let triangles: Vec<_> = (0..part.count).map(|i| number(part.indices + i * 2)).collect();
+        let last = triangles.iter().max().map_or(0, |last| *last as usize + 1);
+        ((0..last).map(|vertex| part.vertex(self.data, vertex)).collect(), triangles)
+    }
+
     /// The part at a place of the picture.
     pub fn pick(&self, camera: &Camera, at: [f32; 2]) -> Option<usize> {
         let (eye, ahead) = camera.ray(at);
-        self.hit(eye, ahead, f32::MAX).map(|(part, _)| part)
+        self.hit(eye, ahead, f32::MAX, |_| true).map(|(part, _)| part)
     }
 
     /// If other parts are in front of this point, which belongs to `part`.
     pub fn covers(&self, camera: &Camera, point: Vec3, part: usize) -> bool {
         let eye = camera.eye_inside();
         let way = sub(point, eye);
-        self.hit(eye, unit(way), dot(way, way).sqrt() - 0.7)
+        self.hit(eye, unit(way), dot(way, way).sqrt() - 0.7, |_| true)
             .is_some_and(|(found, _)| found != part)
     }
 
-    /// The first part on the way, up to a distance, and how far it is.
-    fn hit(&self, eye: Vec3, ahead: Vec3, reach: f32) -> Option<(usize, f32)> {
+    /// The first of the wanted parts on the way, up to a distance, and how far it is.
+    pub fn hit(&self, eye: Vec3, ahead: Vec3, reach: f32, wanted: impl Fn(usize) -> bool) -> Option<(usize, f32)> {
         let mut first: Option<(usize, f32)> = None;
         let inverse = ahead.map(|x| 1.0 / x);
-        for (index, part) in self.parts.iter().enumerate() {
+        for (index, part) in self.parts.iter().enumerate().filter(|(index, _)| wanted(*index)) {
             for (group, [low, high]) in part.groups.iter().enumerate() {
                 let limit = first.map_or(reach, |(_, distance)| distance);
                 let (mut near, mut far) = (0.0f32, limit);
@@ -243,17 +277,21 @@ impl Model {
 impl Part {
     /// One corner of a triangle, in model coordinates.
     fn corner(&self, data: &[u8], index: usize) -> Vec3 {
-        let number = |at: usize| [data[at], data[at + 1]];
-        let vertex = u16::from_le_bytes(number(self.indices + index * 2)) as usize;
+        let at = self.indices + index * 2;
+        self.vertex(data, u16::from_le_bytes([data[at], data[at + 1]]) as usize)
+    }
+
+    fn vertex(&self, data: &[u8], vertex: usize) -> Vec3 {
         std::array::from_fn(|k| {
-            let packed = i16::from_le_bytes(number(self.positions + vertex * 8 + k * 2));
+            let at = self.positions + vertex * 8 + k * 2;
+            let packed = i16::from_le_bytes([data[at], data[at + 1]]);
             self.place[k] + self.scale * (packed as f32 / 32767.0).max(-1.0)
         })
     }
 }
 
 /// Where a line crosses a triangle, if it does (Möller-Trumbore).
-fn crossing(eye: Vec3, ahead: Vec3, [a, b, c]: [Vec3; 3]) -> Option<f32> {
+pub fn crossing(eye: Vec3, ahead: Vec3, [a, b, c]: [Vec3; 3]) -> Option<f32> {
     let (ab, ac, from) = (sub(b, a), sub(c, a), sub(eye, a));
     let p = cross(ahead, ac);
     let size = dot(ab, p);

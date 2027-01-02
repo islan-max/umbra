@@ -5,18 +5,24 @@ use windows::Win32::Graphics::Direct3D::Fxc::{D3DCOMPILE_OPTIMIZATION_LEVEL3, D3
 use windows::Win32::Graphics::Direct3D::ID3DBlob;
 use windows::core::{PCSTR, s};
 
-const SOURCE: &str = "src/scene.hlsl";
+/// Goes before each of the others.
+const LIGHT: &str = "src/light.hlsl";
+const SCENE: &str = "src/scene.hlsl";
+const DESK: &str = "src/desk.hlsl";
 
 fn bytes(blob: &ID3DBlob) -> &[u8] {
     unsafe { std::slice::from_raw_parts(blob.GetBufferPointer().cast(), blob.GetBufferSize()) }
 }
 
 fn main() {
-    println!("cargo::rerun-if-changed={SOURCE}");
-    let source = std::fs::read(SOURCE).expect(SOURCE);
+    let [light, scene, desk] = [LIGHT, SCENE, DESK].map(|file| {
+        println!("cargo::rerun-if-changed={file}");
+        std::fs::read(file).expect(file)
+    });
+    let [scene, desk] = [scene, desk].map(|source| [&light[..], &source].concat());
     let folder = std::env::var("OUT_DIR").expect("OUT_DIR");
     let flags = D3DCOMPILE_OPTIMIZATION_LEVEL3 | D3DCOMPILE_PACK_MATRIX_ROW_MAJOR;
-    let compile = |name: &str, entry: PCSTR, target: PCSTR| {
+    let compile = |source: &[u8], name: &str, entry: PCSTR, target: PCSTR| {
         let (mut code, mut errors) = (None, None);
         let done = unsafe {
             D3DCompile(
@@ -41,9 +47,27 @@ fn main() {
             ),
         }
     };
-    compile("part.vs", s!("part"), s!("vs_5_0"));
-    compile("part.ps", s!("paint"), s!("ps_5_0"));
-    compile("caster.vs", s!("caster"), s!("vs_5_0"));
-    compile("floor.vs", s!("ground"), s!("vs_5_0"));
-    compile("floor.ps", s!("paint_ground"), s!("ps_5_0"));
+    for (name, entry, target) in [
+        ("part.vs", s!("part"), s!("vs_5_0")),
+        ("part.ps", s!("paint"), s!("ps_5_0")),
+        ("caster.vs", s!("caster"), s!("vs_5_0")),
+        ("floor.vs", s!("ground"), s!("vs_5_0")),
+        ("floor.ps", s!("paint_ground"), s!("ps_5_0")),
+    ] {
+        compile(&scene, name, entry, target);
+    }
+    for (name, entry, target) in [
+        ("desk_part.vs", s!("part"), s!("vs_5_0")),
+        ("desk_soft.vs", s!("soft"), s!("vs_5_0")),
+        ("desk_caster.vs", s!("caster"), s!("vs_5_0")),
+        ("desk_soft_caster.vs", s!("soft_caster"), s!("vs_5_0")),
+        ("desk_ground.vs", s!("ground"), s!("vs_5_0")),
+        ("desk_whole.vs", s!("whole"), s!("vs_5_0")),
+        ("desk_part.ps", s!("paint"), s!("ps_5_0")),
+        ("desk_clear.ps", s!("paint_clear"), s!("ps_5_0")),
+        ("desk_ground.ps", s!("paint_ground"), s!("ps_5_0")),
+        ("desk_veil.ps", s!("paint_veil"), s!("ps_5_0")),
+    ] {
+        compile(&desk, name, entry, target);
+    }
 }

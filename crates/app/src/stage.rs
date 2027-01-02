@@ -1,9 +1,10 @@
 //! The 3D model on the screen: a picture that egui shows among everything else.
 use std::rc::Rc;
 
-use egui::epaint::ClippedShape;
-use egui::{Color32, Mesh, Painter, Rect, Response, Shape, TextureId, Ui, pos2, vec2};
+use egui::epaint::{ClippedShape, RectShape};
+use egui::{Color32, CornerRadius, Painter, Rect, Response, Shape, TextureId, Ui, pos2, vec2};
 use egui_directx11::Renderer;
+use umbra_gfx::desk::{Desk, Shot};
 use umbra_gfx::{Look, Model, Scene, View};
 use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11DeviceContext, ID3D11ShaderResourceView};
 use windows::core::Result;
@@ -17,6 +18,33 @@ pub struct Picture {
     pub look: Look,
     /// In pixels.
     pub size: [u32; 2],
+}
+
+/// The keyboard on its desk, and a key out of it.
+pub struct Table {
+    pub keyboard: Rc<Model>,
+    /// What is inside a key, while one is open.
+    pub inner: Option<Rc<Model>>,
+    /// Of the things that bend.
+    pub triangles: Rc<[u16]>,
+    pub shot: Rc<Shot>,
+    /// In pixels.
+    pub size: [u32; 2],
+}
+
+/// What is in 3D on the screen.
+pub enum Shown {
+    Model(Picture),
+    Desk(Table),
+}
+
+impl Shown {
+    fn model(&self) -> &Rc<Model> {
+        match self {
+            Self::Model(picture) => &picture.model,
+            Self::Desk(table) => &table.keyboard,
+        }
+    }
 }
 
 /// The camera around a model: the person turns it, and it knows how to go back.
@@ -75,34 +103,47 @@ impl Orbit {
 }
 
 /// Leaves the place of the picture. `area` has to match the pixels of the screen.
-pub fn place(p: &Painter, area: Rect) {
-    let mut mesh = Mesh::with_texture(PENDING);
-    mesh.add_rect_with_uv(area, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-    p.add(Shape::mesh(mesh));
+pub fn place(p: &Painter, area: Rect, corners: impl Into<CornerRadius>) {
+    let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+    p.add(RectShape::filled(area, corners, Color32::WHITE).with_texture(PENDING, whole));
+}
+
+enum Drawer {
+    Model(Scene),
+    Desk(Desk),
 }
 
 pub struct Stage {
     model: Rc<Model>,
-    scene: Scene,
+    drawer: Drawer,
     shown: Option<(ID3D11ShaderResourceView, TextureId)>,
 }
 
 impl Stage {
-    pub fn new(device: &ID3D11Device, context: &ID3D11DeviceContext, picture: &Picture) -> Result<Self> {
+    pub fn new(device: &ID3D11Device, context: &ID3D11DeviceContext, picture: &Shown) -> Result<Self> {
         Ok(Self {
-            model: picture.model.clone(),
-            scene: Scene::new(device, context, &picture.model)?,
+            model: picture.model().clone(),
+            drawer: match picture {
+                Shown::Model(picture) => Drawer::Model(Scene::new(device, context, &picture.model)?),
+                Shown::Desk(table) => Drawer::Desk(Desk::new(device, context, &table.keyboard, &table.triangles)?),
+            },
             shown: None,
         })
     }
 
-    pub fn shows(&self, picture: &Picture) -> bool {
-        Rc::ptr_eq(&self.model, &picture.model)
+    pub fn shows(&self, picture: &Shown) -> bool {
+        Rc::ptr_eq(&self.model, picture.model())
     }
 
     /// Draws the picture, if it changed, and puts it in its place.
-    pub fn draw(&mut self, picture: &Picture, renderer: &mut Renderer, shapes: &mut [ClippedShape]) -> Result<()> {
-        let texture = self.scene.picture(&self.model, &picture.view, &picture.look, picture.size)?;
+    pub fn draw(&mut self, picture: &Shown, renderer: &mut Renderer, shapes: &mut [ClippedShape]) -> Result<()> {
+        let texture = match (&mut self.drawer, picture) {
+            (Drawer::Model(scene), Shown::Model(one)) => scene.picture(&self.model, &one.view, &one.look, one.size)?,
+            (Drawer::Desk(desk), Shown::Desk(table)) => {
+                desk.picture([Some(&self.model), table.inner.as_deref()], &table.shot, table.size)?
+            }
+            _ => return Ok(()), // `shows` said that the model is another one
+        };
         let id = match &self.shown {
             Some((known, id)) if known == texture => *id,
             old => {
@@ -115,10 +156,10 @@ impl Stage {
             }
         };
         for shape in shapes {
-            if let Shape::Mesh(mesh) = &mut shape.shape
-                && mesh.texture_id == PENDING
+            if let Shape::Rect(RectShape { brush: Some(brush), .. }) = &mut shape.shape
+                && brush.fill_texture_id == PENDING
             {
-                std::sync::Arc::make_mut(mesh).texture_id = id;
+                std::sync::Arc::make_mut(brush).fill_texture_id = id;
             }
         }
         Ok(())

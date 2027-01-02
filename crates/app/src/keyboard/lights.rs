@@ -3,8 +3,9 @@ use egui::{Align2, Color32, CursorIcon, Rect, Sense, Stroke, StrokeKind, Ui, pos
 use serde_json::{Value, json};
 use umbra_keyboard::codec::LIGHT_MODES;
 
+use super::board::Cap;
 use super::link::{Known, Settings};
-use super::{Cap, Page, WASD, columns, title};
+use super::{Page, WASD, columns, title};
 use crate::theme::*;
 use crate::widgets::*;
 
@@ -21,8 +22,8 @@ const GRADIENTS: [[&str; 2]; 4] = [
     ["#22d3ee", "#3b82f6"],
     ["#86efac", "#fb923c"],
 ];
-/// Half of the width of the model.
-const SIDE: f32 = 10.0;
+/// Half of the width of the keyboard, in centimeters.
+const SIDE: f32 = 16.0;
 
 /// What is on the screen, that is ahead of the keyboard until it answers.
 #[derive(Default)]
@@ -57,9 +58,9 @@ impl Draft {
         if now.mode == OFF || now.brightness == 0 {
             return None;
         }
-        let across = (cap.top[0] / SIDE + 1.0) / 2.0;
+        let across = (cap.home[0] as f32 / SIDE + 1.0) / 2.0;
         let one = |text: &str| color(text);
-        let full = match now.mode {
+        Some(match now.mode {
             BY_KEY => {
                 let painted = self.painted.iter().rev().find(|(key, _)| *key == cap.index);
                 one(painted.map(|(_, color)| color).or(known.colors.get(cap.index))?)
@@ -70,9 +71,12 @@ impl Draft {
             }
             mode if has(mode, "color") && !now.multicolor => one(&now.color),
             _ => egui::ecolor::Hsva::new(across.rem_euclid(1.0), 0.85, 1.0, 1.0).into(),
-        };
-        let level = now.brightness as f32 / known.info.light_max.max(1) as f32;
-        Some(Color32::BLACK.lerp_to_gamma(full, 0.35 + 0.65 * level.min(1.0)))
+        })
+    }
+
+    /// How strong the lights are, from 0 to 1.
+    pub fn level(&self, known: &Known) -> f32 {
+        (self.now.brightness as f32 / known.info.light_max.max(1) as f32).clamp(0.0, 1.0)
     }
 }
 

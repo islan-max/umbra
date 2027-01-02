@@ -29,7 +29,6 @@ struct Pixel {
     centroid float3 local : TEXCOORD2;  // in the model, before it turns over
 };
 
-static const float PI = 3.14159265;
 static const float3 KEY = normalize(float3(-9, 20, 7));
 static const float3 RIM = normalize(float3(12, 6, -14));
 static const float3 KEY_LIGHT = 1.55;
@@ -72,18 +71,6 @@ float3 mirror_share(float3 base, float rough, float facing) {
     return base * ab.x + ab.y;
 }
 
-/// Matte and mirrored light of one lamp (GGX).
-float3 lamp_light(float3 n, float3 v, float3 l, float facing, float3 matte, float3 base, float rough) {
-    float lit = saturate(dot(n, l));
-    float3 h = normalize(l + v);
-    float a = rough * rough, a2 = a * a, nh = saturate(dot(n, h));
-    float d = nh * nh * (a2 - 1) + 1;
-    float spread = a2 / (PI * d * d);
-    float seen = 0.5 / max(lit * sqrt(a2 + (1 - a2) * facing * facing) + facing * sqrt(a2 + (1 - a2) * lit * lit), 1e-4);
-    float3 edge = base + (1 - base) * pow(1 - saturate(dot(v, h)), 5);
-    return lit * (matte / PI + edge * spread * seen);
-}
-
 /// How much of the main light reaches a point.
 float key_reaches(float3 at) {
     float4 p = mul(float4(at, 1), lamp);
@@ -95,17 +82,12 @@ float key_reaches(float3 at) {
     return lit / 25;
 }
 
-/// Hides the steps between dark tones.
-float grain(float2 at) {
-    return (frac(52.9829189 * frac(dot(at, float2(0.06711056, 0.00583715)))) - 0.5) / 255;
-}
-
 /// Light to screen color (ACES film curve, as in three.js).
 float3 film(float3 c) {
     c = mul(float3x3(0.59719, 0.35458, 0.04823, 0.07600, 0.90834, 0.01566, 0.02840, 0.13383, 0.83777), c * 0.88 / 0.6);
     c = (c * (c + 0.0245786) - 0.000090537) / (c * (0.983729 * c + 0.4329510) + 0.238081);
     c = saturate(mul(float3x3(1.60475, -0.53108, -0.07367, -0.10208, 1.10813, -0.00605, -0.00327, -0.07276, 1.07602), c));
-    return c <= 0.0031308 ? c * 12.92 : 1.055 * pow(c, 1 / 2.4) - 0.055;
+    return encoded(c);
 }
 
 /// A direction that changes smoothly from place to place, without a pattern.

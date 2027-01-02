@@ -1,10 +1,13 @@
 //! The keyboard in 3D, with its options underneath.
 mod advanced;
+mod board;
+mod inside;
 mod keys;
 mod lights;
 pub mod link;
 mod macros;
 mod names;
+mod physics;
 mod setup;
 mod travel;
 
@@ -14,40 +17,19 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use egui::emath::GuiRounding;
-use egui::{Align2, Color32, CornerRadius, CursorIcon, Id, Key, Painter, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
+use egui::epaint::{RectShape, TextShape};
+use egui::{Align2, Color32, CornerRadius, Id, Key, Painter, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
 use serde_json::{Value, json};
-use umbra_gfx::{Camera, Look, Model, Tint, View};
 use umbra_keyboard::codec::Action;
 
 use crate::devices::{Device, Order};
 use crate::dialog::{self, Notice, Question};
-use crate::stage::{self, Orbit, Picture};
+use crate::stage::{self, Table};
 use crate::theme::*;
 use crate::ui::heading;
-use crate::widgets::{Kind, button_in, fitted};
+use crate::widgets::{Kind, button_in, fitted, hover, tint};
+use board::{Board, Body, Dress, Tint};
 use link::{Answer, Known, LIVE, Live, STATE};
-
-static FILE: &[u8] = include_bytes!("../../models/keyboard.glb");
-const COLORS: &[(&str, u32)] = &[
-    ("cap", 0x2A2A2E),
-    ("case", 0x1B1B1E),
-    ("clip", 0x202023),
-    ("legend", 0xD6D6DA),
-    ("print", 0x8C8C92),
-];
-/// The distance is relative to the one at which the whole keyboard fits.
-const HOME: View = View {
-    azimuth: 0.0,
-    polar: 0.30,
-    distance: 1.0,
-    turn: 0.0,
-};
-/// The model is this much smaller than the keyboard, whose size it has in centimeters.
-const SCALE: f32 = 0.62;
-/// How far down the letters go so the key covers them.
-const COVERED: f32 = 0.3;
-/// Half of a common key.
-const HALF: f32 = 0.95 * SCALE;
 
 /// In the order of the menu.
 const SECTIONS: [(&str, &str); 6] = [
@@ -58,60 +40,30 @@ const SECTIONS: [(&str, &str); 6] = [
     ("Luzes", "Cores e efeitos do teclado"),
     ("Ajustes", "Opções gerais e cópias de segurança"),
 ];
+/// Half of a common key, in centimeters.
+const HALF: f32 = 0.9;
 const KEYS: usize = 0;
 const TRAVEL: usize = 1;
 const ADVANCED: usize = 2;
 const MACROS: usize = 3;
 const LIGHTS: usize = 4;
 
+/// The key that opens when none is chosen.
+const SHOWN: usize = 17;
+const HINT: &str = "Arraste para girar o teclado · puxe a alça";
+const CLICK_HINT: &str = "Arraste para girar o teclado · puxe a alça · clique numa tecla para escolher";
+const OPEN_HINT: &str = "O sensor mede a distância do ímã e sabe quanto a tecla afundou · arraste para girar";
+
 /// The keys of games.
 const WASD: [usize; 4] = [17, 30 + 1, 32, 33];
 
-/// One key of the model. `index` is its position in the memory of the keyboard.
-struct Cap {
-    index: usize,
-    key: usize,
-    legend: Option<usize>,
-    print: Option<usize>,
-    /// The piece of the plate under it, that shows its light.
-    plate: Option<usize>,
-    /// The letters go down to where the program writes.
-    long: bool,
-    /// The middle of its top, and half of its width.
-    top: [f32; 3],
-    half: f32,
-}
-
-struct Body {
-    model: Rc<Model>,
-    caps: Vec<Cap>,
-}
-
-impl Body {
-    fn new() -> Self {
-        let model = Rc::new(Model::new(FILE).expect("keyboard.glb"));
-        let caps = (0..80).filter_map(|index| {
-            let part = |name: &str| model.part(&format!("{name}_{index}"));
-            let key = part("key")?;
-            let [low, high] = model.corners(key);
-            let top = [(low[0] + high[0]) / 2.0, high[1], (low[2] + high[2]) / 2.0];
-            let legend = part("legend");
-            Some(Cap {
-                index,
-                key,
-                legend,
-                print: part("print"),
-                plate: part("plate"),
-                long: legend.is_some_and(|legend| model.corners(legend)[1][2] > top[2]),
-                top,
-                half: (high[0] - low[0]) / 2.0,
-            })
-        });
-        Self {
-            caps: caps.collect(),
-            model,
-        }
-    }
+/// The colors of what is written over a key.
+struct Pen {
+    ink: Color32,
+    /// Behind the letters.
+    pill: Option<Color32>,
+    /// At their side.
+    bolt: Option<Color32>,
 }
 
 /// What a yes does.
@@ -142,15 +94,23 @@ pub enum Watch {
 /// What is written over a key.
 struct Tag {
     text: String,
-    color: Color32,
-    /// A small bolt at its side.
-    bolt: bool,
+    mark: Mark,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Mark {
+    Plain,
+    /// With a small bolt at its side.
+    Bolt,
+    /// Over the accent color: the person changed it.
+    Changed,
 }
 
 pub struct Page {
     /// Read from the file when the page is first seen.
-    body: Option<Body>,
-    orbit: Orbit,
+    body: Option<Rc<Body>>,
+    /// Lives while the page is open.
+    board: Option<Board>,
     /// The section in the last picture.
     section: usize,
     known: Option<Arc<Known>>,
@@ -177,7 +137,7 @@ impl Default for Page {
     fn default() -> Self {
         Self {
             body: None,
-            orbit: Orbit::new(HOME),
+            board: None,
             section: 0,
             known: None,
             trouble: None,
@@ -234,6 +194,27 @@ impl Page {
         if let Some(one) = &mut self.recorder {
             one.stop();
         }
+        if let Some(board) = &mut self.board {
+            board.let_go();
+        }
+    }
+
+    /// The person is typing: the keys of the drawing go down too. Says if there is something new to see.
+    pub fn typed(&mut self, key: u8, down: bool) -> bool {
+        let (Some(board), Some(known), Some(heard)) = (&mut self.board, &self.known, names::heard(key)) else {
+            return false;
+        };
+        if self.watch != Watch::Off {
+            return false;
+        }
+        let mut found = false;
+        for (index, action) in known.keys.iter().enumerate() {
+            if matches!(action, Action::Key { id } if id == heard) {
+                board.press(index, down.then_some(f64::MAX));
+                found = true;
+            }
+        }
+        found
     }
 
     pub fn hear(&mut self, key: u8, down: bool, at: Instant) {
@@ -255,9 +236,10 @@ impl Page {
         self.selected.clear();
     }
 
-    /// The page is about to be seen.
+    /// The page is about to be seen, or left.
     pub fn open(&mut self) {
         self.rest();
+        self.board = None;
         self.asked = false;
     }
 
@@ -267,6 +249,9 @@ impl Page {
         }
         self.watch = watch;
         (self.live, self.moved) = (Live::default(), None);
+        if let Some(board) = &mut self.board {
+            board.let_go();
+        }
         let mode = match watch {
             Watch::Off => "off",
             Watch::Test => "test",
@@ -281,6 +266,11 @@ impl Page {
         }
         let moved = live.values.iter().find(|(key, depth)| self.live.values.get(key) != Some(depth));
         self.moved = moved.map(|(key, _)| *key).or(self.moved);
+        if let Some(board) = &mut self.board {
+            for (key, depth) in &live.values {
+                board.press(*key, Some(*depth).filter(|depth| *depth > 0.0));
+            }
+        }
         self.live = live;
     }
 
@@ -353,7 +343,7 @@ impl Page {
     }
 
     /// `section` is the one open in the menu.
-    pub fn draw(&mut self, ui: &mut Ui, sheet: Rect, section: usize, plugged: bool, accent: Color32) -> Picture {
+    pub fn draw(&mut self, ui: &mut Ui, (sheet, corners): (Rect, CornerRadius), section: usize, plugged: bool, accent: Color32) -> Table {
         if plugged && !self.asked {
             self.asked = true;
             // What is known may be old: the keyboard changes its own keys with Fn + X and Fn + Z.
@@ -366,50 +356,50 @@ impl Page {
         if section != self.section {
             self.rest();
             self.section = section;
-            self.orbit.leave(ui.input(|input| input.time));
         }
         if self.question.is_none() && ui.input(|input| input.key_pressed(Key::Escape)) {
             self.back();
         }
 
-        let p = ui.painter().with_clip_rect(sheet);
-        heading(&p, sheet, SECTIONS[section].0, SECTIONS[section].1);
         let split = (sheet.bottom() - (sheet.height() * 0.42).clamp(250.0, 320.0)).round();
         let scale = ui.ctx().pixels_per_point();
-        let area = Rect::from_min_max(sheet.min + vec2(EDGE, 68.0), pos2(sheet.right() - EDGE, split - 1.0)).round_to_pixels(scale);
-        let aspect = area.width() / area.height();
-        stage::place(&p, area);
+        let area = sheet.with_max_y(split - 1.0).round_to_pixels(scale);
+        let p = ui.painter().with_clip_rect(sheet);
+        let top = CornerRadius { sw: 0, se: 0, ..corners };
+        stage::place(&p, area, top);
 
-        let body = self.body.get_or_insert_with(Body::new);
-        let model = body.model.clone();
+        let (now, aspect) = (ui.input(|input| input.time), area.width() / area.height());
+        let view = if self.watch == Watch::Off { section } else { board::LIVE };
+        let body = self.body.get_or_insert_with(|| Rc::new(Body::new())).clone();
+        let mut board = self.board.take().unwrap_or_else(|| Board::new(body.clone(), view, aspect));
+        board.see(view, now);
+        let clickable = self.clickable();
         let stage = ui.interact(area, Id::new("keyboard"), Sense::click_and_drag());
-        self.orbit.follow(ui, &stage, 1.3, HOME);
-        let view = View {
-            distance: self.orbit.distance() * 22.5f32.max(58.0 / aspect),
-            ..self.orbit.view
-        };
-        let camera = Camera::new(&view, model.middle, aspect);
-        let pointed = stage.hover_pos().filter(|_| !stage.dragged()).and_then(|at| {
-            let place = (at - area.min) / area.size();
-            let part = model.pick(&camera, [place.x, place.y])?;
-            let on = |cap: &&Cap| [Some(cap.key), cap.legend, cap.print].contains(&Some(part));
-            body.caps.iter().find(on).map(|cap| cap.index)
-        });
-        let pointed = pointed.filter(|_| self.clickable());
-        if stage.dragged() {
-            ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
-        } else if pointed.is_some() {
-            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-        } else if stage.hovered() {
-            ui.ctx().set_cursor_icon(CursorIcon::Grab);
+        let touch = board.touch(ui, &stage, area, clickable);
+        if board.advance(now, aspect) {
+            ui.ctx().request_repaint();
         }
-        if stage.clicked()
-            && let Some(index) = pointed
-        {
+        if let (Some(index), true) = (touch.clicked, clickable) {
             self.click(index);
         }
 
-        let look = self.look(ui, &p, area, &camera, pointed, accent);
+        let open = board.inside().map_or(0.0, |inside| inside.out());
+        let mut title = p.clone();
+        title.multiply_opacity(1.0 - open);
+        heading(&title, sheet, SECTIONS[section].0, SECTIONS[section].1);
+        let dress = self.dress(ui, &p, area, &mut board, touch.pointed.filter(|_| clickable), accent);
+        let shot = board.shot(dress);
+        part_names(&p, area, &mut board);
+        self.controls(ui, area, &mut board, clickable);
+        let table = Table {
+            keyboard: body.model.clone(),
+            inner: board.inner(),
+            triangles: body.triangles.clone(),
+            shot,
+            size: [area.width(), area.height()].map(|side| (side * scale).round() as u32),
+        };
+        self.board = Some(board);
+
         p.hline(sheet.x_range().shrink(PAD), split, Stroke::new(1.0, LINE));
         let strip = Rect::from_min_max(pos2(sheet.left() + PAD, split + 14.0), sheet.max - vec2(PAD, 12.0));
         match self.known.clone() {
@@ -423,18 +413,88 @@ impl Page {
             },
             None => self.missing(ui, strip, plugged),
         }
-        Picture {
-            view,
-            look,
-            size: [area.width(), area.height()].map(|side| (side * scale).round() as u32),
-            model,
+        table
+    }
+
+    /// The keys that are chosen in this section.
+    fn chosen(&self) -> &[usize] {
+        self.advanced.as_ref().map_or(&self.selected, |draft| &draft.keys)
+    }
+
+    /// What can be done with the drawing itself, over its lower edge.
+    fn controls(&mut self, ui: &mut Ui, area: Rect, board: &mut Board, clickable: bool) {
+        let line = Rect::from_min_max(pos2(area.left() + PAD, area.bottom() - 38.0), area.max - vec2(PAD, 8.0));
+        let open = board.inside().map(|inside| (inside.opening(), inside.wanted));
+        let opening = open.is_some_and(|(opening, _)| opening);
+        let mut right = line.right();
+        let mut press = |ui: &mut Ui, name: &str| {
+            let button = Rect::from_min_max(pos2(right - 124.0, line.top()), pos2(right, line.bottom()));
+            right = button.left() - 8.0;
+            button_in(ui, button, name, Kind::Plain)
+        };
+        if press(ui, if opening { "Montar de novo" } else { "Ver por dentro" }) {
+            if opening {
+                board.put_back();
+            } else {
+                board.take_apart(self.chosen().first().copied().unwrap_or(SHOWN));
+            }
+            ui.ctx().request_repaint();
         }
+        if board.lifted() && press(ui, "Pousar na mesa") {
+            board.land();
+            ui.ctx().request_repaint();
+        }
+        let p = ui.painter();
+        let hint = match opening {
+            true => OPEN_HINT,
+            false if clickable => CLICK_HINT,
+            false => HINT,
+        };
+        let hint = fitted(p, hint, text(12.0), GRAY, right - line.left());
+        p.galley(pos2(line.left(), line.center().y - hint.size().y / 2.0), hint, GRAY);
+
+        let Some((true, wanted)) = open else { return };
+        let row = Rect::from_center_size(pos2(area.center().x, line.top() - 16.0), vec2(150.0, 20.0));
+        p.text(
+            row.left_center() - vec2(12.0, 0.0),
+            Align2::RIGHT_CENTER,
+            "Montado",
+            text(12.5),
+            DIM,
+        );
+        p.text(
+            row.right_center() + vec2(12.0, 0.0),
+            Align2::LEFT_CENTER,
+            "Separado",
+            text(12.5),
+            DIM,
+        );
+        let response = ui.interact(row, Id::new("apart"), Sense::click_and_drag());
+        let track = row.x_range().shrink(7.0);
+        let held = response.is_pointer_button_down_on() || response.clicked();
+        let new = response.interact_pointer_pos().filter(|_| held);
+        let wanted = new.map_or(wanted, |at| ((at.x - track.min) / track.span()).clamp(0.0, 1.0) as f64);
+        if new.is_some() {
+            board.spread(wanted);
+            ui.ctx().request_repaint();
+        }
+        let (p, accent, y) = (ui.painter(), tint(ui), row.center().y);
+        let x = egui::lerp(track.min..=track.max, wanted as f32);
+        let bar = |to: f32| Rect::from_min_max(pos2(row.left(), y - 2.0), pos2(to, y + 2.0));
+        p.rect_filled(bar(row.right()), 2, BORDER);
+        p.rect_filled(bar(x), 2, accent);
+        p.circle_filled(pos2(x, y), 7.0 + hover(ui, &response), accent);
     }
 
     /// Esc closes one thing at a time.
     fn back(&mut self) {
         if self.listening() {
             return;
+        }
+        if let Some(board) = self.board.as_mut()
+            && board.inside().is_some_and(|inside| inside.opening())
+        {
+            return board.put_back();
         }
         match &mut self.advanced {
             Some(draft) if draft.picking.is_some() => draft.picking = None,
@@ -462,124 +522,101 @@ impl Page {
     }
 
     /// What is written over a key in this section.
-    fn tag(&self, known: &Known, index: usize, accent: Color32) -> Option<Tag> {
-        let plain = |text: String, color| Tag { text, color, bolt: false };
+    fn tag(&self, known: &Known, index: usize) -> Option<Tag> {
+        let tag = |text: String, mark| Some(Tag { text, mark });
         let now = known.keys.get(index)?;
         match self.section {
-            TRAVEL if self.watch == Watch::Calibration => None,
+            _ if self.watch != Watch::Off => None,
             KEYS if self.keys.with_fn => {
                 let now = known.fn_keys.get(index).filter(|action| **action != Action::Empty)?;
                 let same = known.fn_default.get(index) == Some(now);
-                Some(plain(names::tag(now), if same { TEXT } else { accent }))
+                tag(names::tag(now), if same { Mark::Plain } else { Mark::Changed })
             }
-            KEYS if known.default_keys.get(index) != Some(now) => Some(plain(names::tag(now), accent)),
+            KEYS if known.default_keys.get(index) != Some(now) => tag(names::tag(now), Mark::Changed),
             TRAVEL => {
                 let travel = known.travel.get(index)?;
-                Some(Tag {
-                    text: travel::number(travel.press),
-                    color: TEXT,
-                    bolt: travel.rapid,
-                })
+                tag(travel::number(travel.press), if travel.rapid { Mark::Bolt } else { Mark::Plain })
             }
-            ADVANCED if matches!(now, Action::Advanced { .. }) => Some(plain(names::tag(now), accent)),
-            MACROS if matches!(now, Action::Macro { .. }) => Some(plain(names::tag(now), accent)),
+            ADVANCED if matches!(now, Action::Advanced { .. }) => tag(names::tag(now), Mark::Changed),
+            MACROS if matches!(now, Action::Macro { .. }) => tag(names::tag(now), Mark::Changed),
             _ => None,
         }
     }
 
-    /// Colors the keys, moves them, and writes over them.
-    fn look(&self, ui: &Ui, p: &Painter, area: Rect, camera: &Camera, pointed: Option<usize>, accent: Color32) -> Look {
+    /// Colors the keys, lights them, and writes over them.
+    fn dress(&self, ui: &Ui, p: &Painter, area: Rect, board: &mut Board, pointed: Option<usize>, accent: Color32) -> Dress {
         let body = self.body.as_ref().expect("made before");
         let known = self.known.as_deref();
-        let chosen = self.advanced.as_ref().map_or(&self.selected, |draft| &draft.keys);
-        // The writing does not turn with the keyboard, so it leaves when that would look wrong.
-        let View { azimuth, polar, .. } = self.orbit.view;
-        let away = azimuth.sin().abs().max(if azimuth.cos() < 0.0 { 1.0 } else { 0.0 });
-        let written = ((0.75 - away) / 0.25).min((1.15 - polar) / 0.2).clamp(0.0, 1.0);
+        let chosen = self.chosen();
+        let open = board.inside().map_or(0.0, |inside| inside.out());
         let mut p = p.with_clip_rect(area);
-        p.multiply_opacity(written);
+        p.multiply_opacity(1.0 - open);
 
-        let mut look = Look {
-            colors: COLORS,
-            ..Default::default()
-        };
-        let mut tint = |part: Option<usize>, color: Color32, amount: f32| {
-            if let (Some(part), true) = (part, amount > 0.0) {
-                let color = [color.r(), color.g(), color.b()];
-                look.tints.push(Tint { part, color, amount });
-            }
-        };
+        let mut dress = Dress::default();
+        if let Some(known) = known {
+            dress.power = self.lights.level(known);
+            let lights = body.caps.iter().map(|cap| self.lights.glow(known, cap).map(as_light));
+            dress.lights = lights.collect();
+        }
+        let size = board.key_size().map_or(0.0, |share| share * area.width());
         for cap in &body.caps {
-            let on = chosen.contains(&cap.index);
-            let goal = match pointed {
-                _ if on => 0.55,
-                Some(index) if index == cap.index => 0.16,
-                _ => 0.0,
-            };
-            let lit = ui.ctx().animate_value_with_time(Id::new(("lit", cap.index)), goal, 0.12);
-            let depth = self.live.values.get(&cap.index).copied().unwrap_or(0.0);
-            let press = known
-                .and_then(|known| known.travel.get(cap.index))
-                .map_or(f64::MAX, |travel| travel.press);
-            let calibrated = self.live.calibrated.contains(&cap.index);
-            let fired = self.watch == Watch::Test && depth >= press;
-            match (calibrated, fired) {
-                (true, _) => tint(Some(cap.key), GREEN, 0.5),
-                (_, true) => tint(Some(cap.key), accent, 0.55),
-                _ => tint(Some(cap.key), accent, lit),
-            }
-            let light = on || calibrated || fired;
-            if let Some(color) = known
-                .filter(|_| self.section == LIGHTS)
-                .and_then(|known| self.lights.glow(known, cap))
-            {
-                tint(cap.legend, color, 1.0);
-                tint(cap.print, color, 0.7);
-                tint(cap.plate, color, 0.9);
-            }
-
-            let tag = known.and_then(|known| self.tag(known, cap.index, accent));
-            let named = light || cap.long && tag.is_some();
-            let sunk = depth as f32 / 10.0 * SCALE;
-            let covered = |covered: bool| sunk + if covered && written > 0.5 { COVERED } else { 0.0 };
-            for (part, depth) in [
-                (Some(cap.key), sunk),
-                (cap.legend, covered(named)),
-                (cap.print, covered(light || tag.is_some())),
-            ] {
-                if let (Some(part), true) = (part, depth > 0.0) {
-                    look.sunk.push((part, depth));
+            let index = cap.index;
+            let animate = |name, on: bool| ui.ctx().animate_bool_with_time(Id::new((name, index)), on, 0.12);
+            let mut color = |color: Color32, amount: f32, glow: f32, ink: f32| {
+                if amount > 0.0 {
+                    dress.tints.push(Tint {
+                        index,
+                        color: as_light(color),
+                        amount,
+                        glow,
+                        ink,
+                    });
                 }
+            };
+            let depth = self.live.values.get(&index).copied().unwrap_or(0.0);
+            let press = known.and_then(|known| known.travel.get(index)).map(|travel| travel.press);
+            let fired = self.watch == Watch::Test && press.is_some_and(|press| depth >= press);
+            let pointed = animate("pointed", pointed == Some(index));
+            let on = animate("lit", chosen.contains(&index));
+            if fired || self.live.calibrated.contains(&index) {
+                color(GREEN, 0.6, 0.22, 1.0);
+            } else {
+                color(Color32::WHITE, 0.07 * pointed * (1.0 - on), 0.0, 0.0);
+                color(accent, 0.6 * on, 0.22 * on, on);
             }
 
-            if written == 0.0 || !(light || tag.is_some()) {
+            let Some(tag) = known.and_then(|known| self.tag(known, index)) else {
                 continue;
-            }
-            let place = |x: f32| {
-                let [x, y] = camera.project([cap.top[0] + x, cap.top[1] - sunk, cap.top[2]]);
-                area.lerp_inside(vec2(x, y))
             };
-            let middle = place(0.0);
-            let unit = place(HALF).x - place(-HALF).x;
-            let size = (unit * 0.27).clamp(9.0, 16.0);
-            let room = unit * cap.half / HALF;
-            if named {
-                let color = if light { ON_ACCENT } else { TEXT };
-                write(&p, middle - vec2(0.0, unit * 0.2), &self.printed(cap.index), size, color, room);
-            }
-            if let Some(tag) = tag {
-                let color = if light { ON_ACCENT } else { tag.color };
-                // The bolt and the number are in the middle together.
-                let at = middle + vec2(if tag.bolt { -size * 0.32 } else { 0.0 }, unit * 0.2);
-                let wide = write(&p, at, &tag.text, size, color, room);
-                if tag.bolt {
-                    let at = at + vec2(wide / 2.0 + size * 0.42, 0.0);
-                    let color = if light { color } else { accent };
-                    p.text(at, Align2::CENTER_CENTER, "\u{E945}", icon(half_steps(size * 0.62)), color);
+            dress.tagged.push(index);
+            // Over a chosen key everything is dark, because the key already has the accent color.
+            let changed = tag.mark == Mark::Changed;
+            let pen = Pen {
+                ink: if changed || on > 0.5 { ON_ACCENT } else { TEXT },
+                pill: (changed && on <= 0.5).then_some(accent),
+                bolt: (tag.mark == Mark::Bolt).then_some(if on > 0.5 { ON_ACCENT } else { accent }),
+            };
+            let place = |across, along| {
+                let [x, y] = board.on_top(index, across, along)?;
+                Some(area.lerp_inside(vec2(x, y)))
+            };
+            let room = size * cap.half as f32 / HALF;
+            if cap.long {
+                dress.named.push(index);
+                if let (Some(left), Some(right)) = (place(-1.0, -0.7), place(1.0, -0.7)) {
+                    let plain = Pen {
+                        pill: None,
+                        bolt: None,
+                        ink: if on > 0.5 { ON_ACCENT } else { TEXT },
+                    };
+                    write(&p, [left, right], &self.printed(index), plain, size * 0.27, room);
                 }
+            }
+            if let (Some(left), Some(right)) = (place(-1.0, 0.95), place(1.0, 0.95)) {
+                write(&p, [left, right], &tag.text, pen, size * 0.27, room);
             }
         }
-        look
+        dress
     }
 
     /// The end of the menu: how the last change went.
@@ -610,16 +647,59 @@ fn half_steps(size: f32) -> f32 {
     (size * 2.0).round() / 2.0
 }
 
-/// Text in the middle of a key, smaller if it has to be. Gives its width.
-fn write(p: &Painter, at: Pos2, text: &str, size: f32, color: Color32, room: f32) -> f32 {
-    let size = half_steps(size);
-    let wide = p.layout_no_wrap(text.into(), semibold(size), color).size().x;
+/// Text in the middle of a line across a key, smaller if it has to be, that turns with it.
+fn write(p: &Painter, [left, right]: [Pos2; 2], text: &str, pen: Pen, size: f32, room: f32) {
+    let size = half_steps(size.clamp(9.0, 16.0));
+    let (middle, angle) = (left.lerp(right, 0.5), (right - left).angle());
+    let wide = p.layout_no_wrap(text.into(), semibold(size), pen.ink).size().x;
     // The top is narrower than the key.
-    let size = half_steps(size * (room * 0.57 / wide).clamp(0.65, 1.0));
-    let galley = fitted(p, text, semibold(size), color, room * 0.88);
-    let size = galley.size();
-    p.galley(at - size / 2.0, galley, color);
-    size.x
+    let size = half_steps(size * (room * 0.6 / wide).clamp(0.65, 1.0));
+    let galley = fitted(p, text, semibold(size), pen.ink, room * 0.84);
+    let along = egui::Vec2::angled(angle);
+    // The bolt and the number are in the middle together.
+    let at = middle - along * if pen.bolt.is_some() { size * 0.32 } else { 0.0 };
+    let wide = galley.size().x;
+    if let Some(color) = pen.pill {
+        let pill = Rect::from_center_size(at, galley.size() + vec2(size * 0.7, -size * 0.1));
+        p.add(RectShape::filled(pill, size * 0.4, color).with_angle(angle));
+    }
+    let centered = |at: Pos2, galley: std::sync::Arc<egui::Galley>, color| {
+        let corner = at - galley.size() / 2.0;
+        p.add(TextShape::new(corner, galley, color).with_angle_and_anchor(angle, Align2::CENTER_CENTER));
+    };
+    centered(at, galley, pen.ink);
+    if let Some(color) = pen.bolt {
+        let bolt = p.layout_no_wrap("\u{E945}".into(), icon(half_steps(size * 0.62)), color);
+        centered(at + along * (wide / 2.0 + size * 0.42), bolt, color);
+    }
+}
+
+/// The names of the pieces of an open key, each with a line to its piece.
+fn part_names(p: &Painter, area: Rect, board: &mut Board) {
+    let shown = board.inside().map_or(0.0, |inside| inside.named());
+    if shown == 0.0 {
+        return;
+    }
+    let mut p = p.with_clip_rect(area);
+    p.multiply_opacity(shown);
+    let stroke = Stroke::new(1.0, Color32::from_white_alpha(97));
+    for name in &board.names {
+        let y = |share: f32| area.top() + share * area.height();
+        let (x, top, low) = (area.left() + name.x * area.width(), y(name.top), y(name.low));
+        let [above, below] = name.board.map_or([top, low], |board| board.map(y));
+        let inside = (low - top) * 0.12;
+        let (edge, end, align, gap) = if name.above {
+            (above - 16.0 - name.row * 24.0, top + inside, Align2::CENTER_BOTTOM, -2.0)
+        } else {
+            (below + 16.0, low - inside, Align2::CENTER_TOP, 2.0)
+        };
+        p.vline(x, egui::Rangef::new(edge.min(end), edge.max(end)), stroke);
+        p.text(pos2(x, edge + gap), align, name.text, text(12.5), TEXT);
+    }
+}
+
+fn as_light(color: Color32) -> [f32; 3] {
+    board::light(u32::from_be_bytes([0, color.r(), color.g(), color.b()]))
 }
 
 /// The title of the strip: a name and something about it. Gives what is left at the right.

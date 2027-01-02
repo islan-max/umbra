@@ -269,7 +269,7 @@ impl Page {
             fit(area, area.width(), 0.68, 0.68)
         };
         let p = ui.painter().with_clip_rect(sheet);
-        stage::place(&p, area);
+        stage::place(&p, area, 0);
         heading(&p, sheet, SECTIONS[section].0, SECTIONS[section].1);
         let stage = ui.interact(area, Id::new("headphones"), Sense::click_and_drag());
         self.orbit.follow(ui, &stage, 1.5, VIEWS[section]);

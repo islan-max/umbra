@@ -95,7 +95,7 @@ impl Page {
         let scale = ui.ctx().pixels_per_point();
         let area = Rect::from_min_max(sheet.min + vec2(EDGE, 64.0), sheet.max - vec2(EDGE, BELOW)).round_to_pixels(scale);
         let p = ui.painter().with_clip_rect(sheet);
-        stage::place(&p, area);
+        stage::place(&p, area, 0);
         heading(&p, sheet, title, name);
         let stage = ui.interact(area, Id::new("earbuds"), Sense::click_and_drag());
         self.orbit.follow(ui, &stage, 1.5, VIEW);
