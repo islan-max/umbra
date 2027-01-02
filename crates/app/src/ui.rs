@@ -217,14 +217,32 @@ impl State {
 
     /// A macro that is not saved is asked about before the program closes. Says if it can close now.
     pub fn may_close(&mut self) -> bool {
-        if self.mouse.edit.close || !self.mouse.edit.macro_unsaved() {
-            return true;
+        let (device, section) = match (self.macro_unsaved(MOUSE), self.macro_unsaved(KEYBOARD)) {
+            (true, _) => (MOUSE, mouse::MACROS),
+            (_, true) => (KEYBOARD, keyboard::MACROS),
+            _ => return true,
+        };
+        if (self.device, self.section) != (Some(device), section) {
+            self.open(Some(device), section);
         }
-        if (self.device, self.section) != (Some(MOUSE), mouse::MACROS) {
-            self.open(Some(MOUSE), mouse::MACROS);
+        match device {
+            MOUSE => self.mouse.edit.ask_to_close(),
+            _ => self.keyboard.ask_to_close(),
         }
-        self.mouse.edit.ask_to_close();
         false
+    }
+
+    /// The person said yes, and the macro is not waiting anymore.
+    fn closing(&mut self) -> bool {
+        std::mem::take(&mut self.mouse.edit.close) || std::mem::take(&mut self.keyboard.close)
+    }
+
+    fn macro_unsaved(&self, device: usize) -> bool {
+        match device {
+            MOUSE => self.mouse.edit.macro_unsaved(),
+            KEYBOARD => self.keyboard.macro_unsaved(),
+            _ => false,
+        }
     }
 
     /// The program closes.
@@ -349,6 +367,10 @@ pub fn draw(ui: &mut Ui, state: &mut State, maximized: bool) -> After {
             let picture = state.keyboard.draw(page, (sheet, inside), state.section, plugged, state.accent);
             state.picture = Some(Shown::Desk(picture));
             state.keyboard.answer(page, sheet, inside);
+            if let Some(section) = state.keyboard.go.take() {
+                state.section = section;
+                page.ctx().request_repaint();
+            }
         }
         Some(CONTROLLER) => {
             let plugged = state.news.statuses[CONTROLLER].light != Light::Off;
@@ -372,7 +394,7 @@ pub fn draw(ui: &mut Ui, state: &mut State, maximized: bool) -> After {
     }
     focus(ui);
     match dots(ui, window) {
-        After::Nothing if state.mouse.edit.close => After::Close,
+        After::Nothing if state.closing() => After::Close,
         after => after,
     }
 }
@@ -555,7 +577,7 @@ fn menu(ui: &mut Ui, state: &mut State, side: Rect) {
     for (i, (label, glyph)) in sections.iter().enumerate() {
         let clicked = item(ui, &mut y, label, glyph, state.section == i);
         // Something there waits to be saved.
-        if state.device == Some(MOUSE) && i == mouse::MACROS && state.mouse.edit.macro_unsaved() {
+        if *label == "Macros" && state.device.is_some_and(|device| state.macro_unsaved(device)) {
             p.circle_filled(pos2(side.right() - 24.0, y - 15.0), 3.5, YELLOW);
         }
         if clicked {
@@ -1280,10 +1302,9 @@ mod tests {
     #[test]
     fn a_macro_is_recorded_from_the_keys() {
         let (egui, mut state) = keyboard_page(3);
-        let wide = pos2(180.0, 588.0);
-        click(&egui, &mut state, wide); // "Nova macro"
+        click(&egui, &mut state, pos2(180.0, 558.0)); // "Nova macro"
         wait(&egui, &mut state);
-        let record = pos2(180.0, 547.0);
+        let record = pos2(90.0, 218.0);
         click(&egui, &mut state, record);
         assert!(state.listening());
         for (key, down) in [(0xE0, true), (0x06, true), (0x06, false)] {
@@ -1291,20 +1312,32 @@ mod tests {
         }
         wait(&egui, &mut state);
         click(&egui, &mut state, record);
-        assert!(!state.listening());
+        assert!(!state.listening() && !state.may_close());
         wait(&egui, &mut state);
-        click(&egui, &mut state, pos2(260.0, 588.0)); // "Salvar"
+        click(&egui, &mut state, pos2(420.0, 422.0)); // "Cancelar"
+        click(&egui, &mut state, pos2(540.0, 436.0)); // a key of the small keyboard
+        wait(&egui, &mut state);
+        click(&egui, &mut state, SAVE);
         let (path, body) = only_order(&mut state);
-        let events = body["macros"][0]["events"].as_array().unwrap();
-        let steps: Vec<_> = events
+        let steps: Vec<_> = body["events"]
+            .as_array()
+            .unwrap()
             .iter()
             .map(|one| (one["id"].as_str().unwrap(), one["down"] == true))
             .collect();
-        assert_eq!(path, "api/macros");
+        assert_eq!(path, "api/macro");
         assert_eq!(
             steps,
             [("ControlLeft", true), ("KeyC", true), ("KeyC", false), ("ControlLeft", false)]
         );
+        assert_eq!(
+            (&body["index"], &body["note"], &body["keys"]),
+            (&json!(0), &json!({ "name": "Macro 1", "mode": "once" }), &json!([0]))
+        );
+        // It closes when the keyboard has it, and not before.
+        assert!(state.busy() && !state.may_close());
+        state.keyboard.receive(sample(&[], &[]));
+        assert!(!state.busy() && state.may_close());
     }
 
     #[test]

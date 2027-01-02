@@ -20,6 +20,7 @@ fn memory() -> Memory<fn(&[Step]) -> usize> {
     Memory {
         used: bytes,
         room: MACRO_BYTES,
+        longest: 25000,
     }
 }
 
@@ -180,8 +181,7 @@ impl Edit {
     }
 
     pub fn ask_to_close(&mut self) {
-        let text = "Fechar o Umbra sem salvar a macro? O que você mudou nela se perde.";
-        self.question = Some(Question::new(text, "Fechar sem salvar", Then::Close));
+        self.question = Some(Question::new(studio::CLOSE, "Fechar sem salvar", Then::Close));
     }
 
     /// The macro that is open, over the whole sheet.
@@ -201,8 +201,7 @@ impl Edit {
         };
         let about = About {
             words: &steps::BUTTON,
-            clicks: true,
-            longest: 25000,
+            knows: |_| true,
             problem: next.problem().filter(|_| !studio.work.events.is_empty()),
             save,
             hint,
@@ -214,8 +213,7 @@ impl Edit {
             Some(Wish::Save) => self.save_macro(news),
             Some(Wish::Delete) => self.ask_to_delete(&id),
             Some(Wish::Back) if self.macro_unsaved() => {
-                let text = "Sair sem salvar? O que você mudou nesta macro se perde.";
-                self.question = Some(Question::new(text, "Sair sem salvar", Then::LeaveMacro));
+                self.question = Some(Question::new(studio::LEAVE, "Sair sem salvar", Then::LeaveMacro));
             }
             Some(Wish::Back) => self.studio = None,
             None => {}

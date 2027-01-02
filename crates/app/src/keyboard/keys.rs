@@ -1,5 +1,5 @@
 //! What each key does.
-use egui::{Rect, Sense, Ui, vec2};
+use egui::{Rect, Ui, vec2};
 use serde_json::{Value, json};
 use umbra_keyboard::codec::Action;
 
@@ -36,20 +36,11 @@ pub const MODIFIERS: [(&str, &str); 4] = [
     ("AltLeft", "Alt"),
     ("MetaLeft", "Windows"),
 ];
-const MODES: [(&str, &str); 4] = [
-    ("once", "Uma vez"),
-    ("hold", "Segurando"),
-    ("toggle", "Liga e desliga"),
-    ("count", "Contar vezes"),
-];
-
 pub struct Draft {
     /// The functions of the keys while Fn is held.
     pub with_fn: bool,
     tab: usize,
     mods: [bool; 4],
-    mode: usize,
-    count: u32,
 }
 
 impl Default for Draft {
@@ -58,8 +49,6 @@ impl Default for Draft {
             with_fn: false,
             tab: 0,
             mods: [true, false, false, false],
-            mode: 0,
-            count: 3,
         }
     }
 }
@@ -77,7 +66,7 @@ pub fn choices(ui: &mut Ui, groups: &[&str], now: Option<&str>) -> Option<&'stat
 }
 
 impl Page {
-    fn assign(&mut self, index: usize, action: Value) {
+    pub(super) fn assign(&mut self, index: usize, action: Value) {
         let layer = if self.keys.with_fn { "fn" } else { "base" };
         self.save("api/key", json!({ "layer": layer, "index": index, "action": action }));
     }
@@ -96,7 +85,7 @@ impl Page {
                 let held = if with_fn { "Fn + " } else { "Tecla " };
                 (
                     format!("{held}{}", self.printed(index)),
-                    format!("Hoje ela faz: {}", names::action(action)),
+                    format!("Hoje ela faz: {}", self.does(action, known)),
                 )
             }
             _ => {
@@ -209,38 +198,6 @@ impl Page {
             self.notice.say("Marque pelo menos um: Ctrl, Shift, Alt ou Windows.", false);
         } else {
             self.assign(index, json!({ "kind": "combo", "mods": mods, "id": id }));
-        }
-    }
-
-    fn macro_choice(&mut self, ui: &mut Ui, index: usize, known: &Known, current: Option<&Action>) {
-        let all: Vec<_> = (0..known.macros.len()).filter(|i| !known.macros[*i].events.is_empty()).collect();
-        ui.add_space(12.0);
-        if all.is_empty() {
-            return note(ui, "Nenhuma macro gravada ainda. Grave uma em Macros, no menu ao lado.");
-        }
-        let draft = &mut self.keys;
-        let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
-        let place = line.with_max_x(line.left() + (line.width() - 90.0).min(480.0));
-        let mut choices = ui.new_child(egui::UiBuilder::new().max_rect(place).id_salt("mode"));
-        if let Some(i) = segments(&mut choices, &MODES.map(|(_, name)| name), |i| i == draft.mode) {
-            draft.mode = i;
-        }
-        let mode = MODES[draft.mode].0;
-        if mode == "count" {
-            let place = Rect::from_min_size(place.right_top() + vec2(12.0, 2.0), vec2(74.0, 30.0));
-            number_in(ui, place, &mut draft.count, 1..=255);
-        }
-        let count = (mode == "count").then_some(draft.count);
-        ui.add_space(12.0);
-        let labels: Vec<_> = all.iter().map(|i| format!("Macro {}", i + 1)).collect();
-        let on = |i: usize| matches!(current, Some(Action::Macro { index, .. }) if *index as usize == all[i]);
-        if let Some(i) = chips(ui, labels.iter().map(String::as_str), on) {
-            let action = Action::Macro {
-                index: all[i] as u32,
-                mode: mode.into(),
-                count,
-            };
-            self.assign(index, json!(action));
         }
     }
 }

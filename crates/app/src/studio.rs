@@ -65,15 +65,15 @@ pub struct Memory<F> {
     /// How much is taken with these steps in the macro.
     pub used: F,
     pub room: usize,
+    /// The longest pause of a step, in milliseconds.
+    pub longest: u32,
 }
 
 /// What the editor says about the device it is for.
 pub struct About<'a> {
     pub words: &'a Words,
-    /// Clicks of the mouse can be recorded too.
-    pub clicks: bool,
-    /// The longest pause, in milliseconds.
-    pub longest: u32,
+    /// The keys it can play. The clicks are keys too.
+    pub knows: fn(u8) -> bool,
     /// Why it can not be saved as it is.
     pub problem: Option<String>,
     /// What the button that saves says, and what happens then.
@@ -153,7 +153,7 @@ impl Studio {
             None => self.held.push(press.key),
         }
         if let (Some(last), Some(step), false) = (self.last.replace(press.at), self.work.events.last_mut(), self.even) {
-            step.delay = (press.at.duration_since(last).as_millis() as u32).clamp(1, 25000);
+            step.delay = (press.at.duration_since(last).as_millis() as u32).clamp(1, memory.longest);
         }
         self.work.events.push(step(press.key, press.down));
         true
@@ -306,7 +306,7 @@ impl Studio {
         ui.add_space(4.0);
         let (stage, _) = ui.allocate_exact_size(vec2(column.width(), 84.0), Sense::hover());
         self.stage(ui, stage, about);
-        if self.recording && about.clicks {
+        if self.recording && (about.knows)(*names::CLICKS.start()) {
             for click in steps::clicks(ui, stage) {
                 self.hear(&click, memory);
             }
@@ -318,8 +318,8 @@ impl Studio {
             return block(ui, rest.union(foot).shrink2(vec2(0.0, 4.0)), "pick", |ui| {
                 ui.add_space(10.0);
                 note(ui, "Cada tecla que você clicar entra no fim, apertada e solta.");
-                let clicks = names::CLICKS.filter(|_| about.clicks);
-                let all: Vec<u8> = clicks.chain(names::keys()).chain(names::HOLDERS).collect();
+                let all = names::CLICKS.chain(names::keys()).chain(names::HOLDERS);
+                let all: Vec<u8> = all.filter(|key| (about.knows)(*key)).collect();
                 let labels: Vec<_> = all.iter().map(|key| names::key(*key)).collect();
                 if let Some(i) = chips(ui, labels.iter().map(String::as_str), |_| false) {
                     self.work.events.extend([true, false].map(|down| step(all[i], down)));
@@ -344,7 +344,7 @@ impl Studio {
                     }
                 }
             }
-            steps::list(ui, &mut self.work.events, about.longest);
+            steps::list(ui, &mut self.work.events, memory.longest);
             if self.recording {
                 // The newest step is always on the screen.
                 let end = ui.cursor().min;
@@ -388,7 +388,7 @@ impl Studio {
                     let way = if step.down { "apertou" } else { "soltou" };
                     format!("{} {way}", names::key(step.key))
                 });
-                let how = match about.clicks {
+                let how = match (about.knows)(*names::CLICKS.start()) {
                     true => "Digite, ou clique aqui dentro",
                     false => "Digite a sequência no teclado",
                 };
@@ -488,6 +488,8 @@ pub fn saved(ui: &mut Ui, area: Rect, name: &str, about: &str, places: &str) -> 
 }
 
 pub const SAVED: f32 = 80.0;
+pub const LEAVE: &str = "Sair sem salvar? O que você mudou nesta macro se perde.";
+pub const CLOSE: &str = "Fechar o Umbra sem salvar a macro? O que você mudou nela se perde.";
 
 /// What a list of macros says while it has none.
 pub fn none(ui: &mut Ui, area: Rect, about: &str) {
@@ -512,6 +514,7 @@ mod tests {
         Memory {
             used: |events: &[Step]| events.iter().map(|step| if step.delay > 127 { 4 } else { 2 }).sum(),
             room: ROOM,
+            longest: 25000,
         }
     }
 

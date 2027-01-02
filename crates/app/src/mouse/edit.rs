@@ -58,7 +58,7 @@ pub struct Edit {
     pub orders: Vec<Order>,
     /// The section to open next.
     pub go: Option<usize>,
-    /// The person wants to close the program, even with a macro that is not saved.
+    /// The person wants to close the program now.
     pub close: bool,
 }
 
@@ -258,7 +258,7 @@ impl Edit {
             Then::DeleteProfile => self.order("api/profile", json!({ "op": "delete" })),
             Then::DeleteMacro(id) => self.delete_macro(&id, news),
             Then::LeaveMacro => self.studio = None,
-            Then::Close => self.close = true,
+            Then::Close => (self.studio, self.close) = (None, true),
         }
     }
 }

@@ -2,7 +2,7 @@
 use std::ops::Range;
 use std::rc::Rc;
 
-use egui::{CursorIcon, Pos2, Rect, Response, Ui, vec2};
+use egui::{CursorIcon, Pos2, Rect, Response, Ui, pos2, vec2};
 use umbra_gfx::desk::{Kind, Led, Paint, Piece, Point, Shot, Soft};
 use umbra_gfx::view::{Matrix, Vec3, moved, mul, turned};
 use umbra_gfx::{Camera, Model};
@@ -183,6 +183,12 @@ pub struct Cap {
 }
 
 impl Cap {
+    /// From above, in centimeters.
+    pub fn outline(&self) -> Rect {
+        let center = pos2(self.home[0] as f32, self.home[2] as f32);
+        Rect::from_center_size(center, vec2(self.half as f32, self.deep as f32) * 2.0)
+    }
+
     pub fn parts(&self) -> impl Iterator<Item = usize> {
         [Some(self.key), self.legend, self.print].into_iter().flatten()
     }

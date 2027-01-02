@@ -10,6 +10,9 @@ use crate::codec::{self, Action, Info, Item, Macro, TravelDecoder};
 use crate::device::*;
 use crate::{Data, Error, Result, backup};
 
+/// What the keys do, and what they do with Fn held.
+const LAYERS: [(&str, &str); 2] = [("base", "keys"), ("fn", "fn_keys")];
+
 /// section -> (read command, write command)
 const SECTIONS: [(&str, u8, u8); 7] = [
     ("settings", GET_SETTINGS, SET_SETTINGS),
@@ -268,17 +271,59 @@ impl Controller {
 
     pub fn set_macros(&self, macros: &[Macro]) -> Result<()> {
         let mut g = self.session()?;
+        self.set_macros_in(&mut g, macros)
+    }
+
+    /// Changes one macro, and then `keys` are the ones that play it. Without steps it is gone. With Fn held, the keys
+    /// that play it only follow how it repeats.
+    pub fn set_macro(&self, index: usize, one: Macro, mode: &str, count: Option<u32>, keys: &[usize]) -> Result<()> {
+        let mut g = self.session()?;
+        let action = Action::Macro {
+            index: index as u32,
+            mode: mode.into(),
+            count,
+        };
+        // Nothing is written before all of it makes sense.
+        codec::key_bytes(&action)?;
+        if keys.iter().any(|key| *key >= self.info(&g).key_slots) {
+            return bad("tecla inválida");
+        }
+        let gone = one.events.is_empty();
+        let mut macros = codec::decode_macros(&self.data(&g)["macros"]);
+        macros.resize(macros.len().max(index + 1), Macro { events: Vec::new() });
+        macros[index] = one;
+        self.set_macros_in(&mut g, &macros)?;
+        if gone {
+            return Ok(());
+        }
+        for (layer, section) in LAYERS {
+            let keymap = self.data(&g)[section].clone();
+            for (key, raw) in keymap.as_chunks().0.iter().enumerate() {
+                let now = codec::key_action(*raw);
+                let plays = matches!(now, Action::Macro { index: other, .. } if other as usize == index);
+                let wanted = if layer == "base" { keys.contains(&key) } else { plays };
+                if wanted && now != action {
+                    self.set_key_in(&mut g, layer, key, Some(action.clone()))?;
+                } else if plays && !wanted {
+                    self.set_key_in(&mut g, layer, key, None)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn set_macros_in(&self, g: &mut Inner, macros: &[Macro]) -> Result<()> {
         let used = macros.iter().rposition(|m| !m.events.is_empty()).map_or(0, |last| last + 1);
         let macros = &macros[..used];
-        let area = codec::encode_macros(macros, self.info(&g).macro_bytes)?;
-        self.put(&mut g, "macros", area)?;
+        let area = codec::encode_macros(macros, self.info(g).macro_bytes)?;
+        self.put(g, "macros", area)?;
         // Keys that pointed at a macro which no longer exists go back to normal.
-        for (layer, section) in [("base", "keys"), ("fn", "fn_keys")] {
-            let keymap = self.data(&g)[section].clone();
+        for (layer, section) in LAYERS {
+            let keymap = self.data(g)[section].clone();
             for index in 0..keymap.len() / 3 {
                 let (type_, number) = (keymap[index * 3], keymap[index * 3 + 1] as usize);
                 if (type_ == codec::MACRO_MODE || type_ == codec::MACRO_COUNT) && macros.get(number).is_none_or(|m| m.events.is_empty()) {
-                    self.set_key_in(&mut g, layer, index, None)?;
+                    self.set_key_in(g, layer, index, None)?;
                 }
             }
         }

@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use umbra_core::Module;
 use umbra_keyboard::codec::{Action, Info, Item, Macro};
-use umbra_keyboard::{Panel, device};
+use umbra_keyboard::{Note, Panel, device};
 
 use crate::Event;
 use crate::devices::Order;
@@ -33,6 +33,9 @@ pub struct Known {
     pub colors: Vec<String>,
     pub advanced: Vec<Item>,
     pub macros: Vec<Macro>,
+    /// What the computer knows about each macro.
+    #[serde(default)]
+    pub notes: Vec<Note>,
     pub backups: Vec<String>,
 }
 

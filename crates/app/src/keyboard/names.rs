@@ -97,6 +97,11 @@ pub fn heard(number: u8) -> Option<&'static str> {
     catalog().id_of(raw)
 }
 
+/// The opposite: `None` for what is not a key a person can press.
+pub fn number(id: &str) -> Option<u8> {
+    (0..=u8::MAX).find(|number| heard(*number) == Some(id))
+}
+
 /// What an advanced key does, in one line.
 pub fn advanced(item: &Item) -> (&'static str, String) {
     let id = |id: &Option<String>| id.as_deref().map_or("nada", label);

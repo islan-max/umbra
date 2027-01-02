@@ -14,11 +14,10 @@ mod travel;
 use std::collections::VecDeque;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Instant;
 
 use egui::emath::GuiRounding;
 use egui::epaint::{RectShape, TextShape};
-use egui::{Align2, Color32, CornerRadius, Id, Key, Painter, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
+use egui::{Align2, Color32, CornerRadius, Id, Key, Painter, Pos2, Rect, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
 use serde_json::{Value, json};
 use umbra_keyboard::COLORS;
 use umbra_keyboard::codec::Action;
@@ -26,6 +25,7 @@ use umbra_keyboard::codec::Action;
 use crate::devices::{Device, Order};
 use crate::dialog::{self, Notice, Question};
 use crate::stage::{self, Table};
+use crate::studio::Studio;
 use crate::theme::*;
 use crate::ui::{heading, heading_over};
 use crate::widgets::{Kind, arrive, button_in, fitted, hover, tint};
@@ -70,6 +70,10 @@ struct Pen {
 /// What a yes does.
 enum Then {
     Order(&'static str, Value, &'static str),
+    /// Closes the macro without saving it.
+    Leave,
+    /// And the program too.
+    Close,
 }
 
 /// What an order was for, to go on when it is done.
@@ -130,7 +134,12 @@ pub struct Page {
     /// The last key that moved.
     moved: Option<usize>,
     advanced: Option<advanced::Draft>,
-    recorder: Option<macros::Draft>,
+    /// The macro being made or changed, and its number.
+    studio: Option<(usize, Studio)>,
+    /// The section to open next.
+    pub go: Option<usize>,
+    /// The person wants to close the program now.
+    pub close: bool,
     lights: lights::Draft,
     question: Option<Question<Then>>,
     notice: Notice,
@@ -155,7 +164,9 @@ impl Default for Page {
             live: Live::default(),
             moved: None,
             advanced: None,
-            recorder: None,
+            studio: None,
+            go: None,
+            close: false,
             lights: Default::default(),
             question: None,
             notice: Notice::default(),
@@ -229,13 +240,13 @@ impl Page {
     }
 
     pub fn listening(&self) -> bool {
-        self.watch != Watch::Off || self.recorder.as_ref().is_some_and(|one| one.recording)
+        self.watch != Watch::Off || self.studio.as_ref().is_some_and(|(_, studio)| studio.recording)
     }
 
     /// Another program took the keyboard.
     pub fn quiet(&mut self) {
-        if let Some(one) = &mut self.recorder {
-            one.stop();
+        if let Some((_, studio)) = &mut self.studio {
+            studio.stop();
         }
         if let Some(board) = &mut self.board {
             board.let_go();
@@ -260,30 +271,28 @@ impl Page {
         found
     }
 
-    pub fn hear(&mut self, key: u8, down: bool, at: Instant) {
-        let (Some(one), Some(known)) = (&mut self.recorder, &self.known) else {
-            return;
-        };
-        if let Some(id) = names::heard(key)
-            && !one.hear(known, id, down, at)
-        {
-            self.notice.say("A memória de macros do teclado encheu.", false);
-        }
-    }
-
-    /// Closes what was open, and leaves the keyboard in its normal state.
+    /// Closes what was open, and leaves the keyboard in its normal state. A macro that is not saved waits for the
+    /// person.
     pub fn rest(&mut self) {
         self.quiet();
         self.watch(Watch::Off);
-        (self.advanced, self.recorder) = (None, None);
+        self.advanced = None;
         self.selected.clear();
     }
 
     /// The page is about to be seen, or left.
     pub fn open(&mut self) {
         self.rest();
+        self.forget();
         self.board = None;
         self.asked = false;
+    }
+
+    /// Closes the macro that has nothing to save.
+    fn forget(&mut self) {
+        if !self.macro_unsaved() {
+            self.studio = None;
+        }
     }
 
     fn watch(&mut self, watch: Watch) {
@@ -335,7 +344,7 @@ impl Page {
                 match job {
                     Some(Job::Write(done)) => self.notice.say(done, true),
                     Some(Job::Finish(done)) => {
-                        (self.advanced, self.recorder) = (None, None);
+                        (self.advanced, self.studio) = (None, None);
                         self.notice.say(done, true);
                     }
                     _ => {}
@@ -358,7 +367,8 @@ impl Page {
         if !plugged {
             self.asked = false;
             (self.known, self.trouble) = (None, None);
-            (self.advanced, self.recorder, self.watch) = (None, None, Watch::Off);
+            (self.advanced, self.watch) = (None, Watch::Off);
+            self.forget();
             self.selected.clear();
         }
     }
@@ -408,8 +418,19 @@ impl Page {
         if section != self.section {
             self.rest();
             self.section = section;
+            if section != MACROS {
+                self.forget();
+            }
         }
-        if self.question.is_none() && ui.input(|input| input.key_pressed(Key::Escape)) {
+        let studio = section == MACROS && self.studio.is_some() && self.known.is_some();
+        let hidden = ui.ctx().animate_bool_with_time(Id::new("studio"), studio, 0.16);
+        let whole_ui = ui;
+        let ui = &mut whole_ui.new_child(UiBuilder::new().max_rect(sheet).id_salt("keyboard page"));
+        ui.multiply_opacity(1.0 - hidden);
+        if studio {
+            ui.disable();
+        }
+        if !studio && self.question.is_none() && ui.input(|input| input.key_pressed(Key::Escape)) {
             self.back();
         }
 
@@ -469,6 +490,11 @@ impl Page {
             }),
             None => self.missing(ui, strip, plugged),
         }
+        arrive(whole_ui, "studio", [usize::from(studio), 0], |ui| {
+            if let (true, Some(known)) = (studio, self.known.clone()) {
+                self.macro_studio(ui, sheet, &known);
+            }
+        });
         table
     }
 
@@ -555,7 +581,6 @@ impl Page {
         match &mut self.advanced {
             Some(draft) if draft.picking.is_some() => draft.picking = None,
             Some(_) => self.advanced = None,
-            None if self.recorder.is_some() => self.recorder = None,
             None => self.selected.clear(),
         }
     }
@@ -698,8 +723,13 @@ impl Page {
     /// The question, over everything else in the sheet.
     pub fn answer(&mut self, ui: &mut Ui, sheet: Rect, round: CornerRadius) {
         if let Some(question) = dialog::ask(&mut self.question, ui, sheet, round) {
-            let Then::Order(path, body, done) = question.then;
-            self.order(path, body, Job::Write(done));
+            match question.then {
+                // The editor closes with it, if there is one open.
+                Then::Order(path, body, done) if self.studio.is_some() => self.order(path, body, Job::Finish(done)),
+                Then::Order(path, body, done) => self.order(path, body, Job::Write(done)),
+                Then::Leave => self.studio = None,
+                Then::Close => (self.studio, self.close) = (None, true),
+            }
         }
     }
 }

@@ -456,6 +456,56 @@ fn advanced_macros_and_packets_match_python() {
 }
 
 #[test]
+fn a_macro_goes_with_its_name_and_its_keys() {
+    let folder = std::env::temp_dir().join(format!("umbra-keyboard-macro-{}", std::process::id()));
+    let notes = folder.join("keyboard.json");
+    let (fake, controller) = setup();
+    let panel = Panel::with(controller, notes.clone());
+    assert_eq!(panel.handle("POST", "api/color", br#"{"color":"grey"}"#).status, 200);
+    let send = |panel: &Panel, body: Value| panel.handle("POST", "api/macro", body.to_string().as_bytes());
+    let events = json!([{ "id": "KeyA", "down": true, "delay": 40 }, { "id": "KeyA", "down": false, "delay": 10 }]);
+    let note = json!({ "name": "Andar", "mode": "toggle" });
+
+    // The second one, before there is a first.
+    let state = send(&panel, json!({ "index": 1, "events": events, "note": note, "keys": [30, 31] })).body;
+    let plays = json!({ "kind": "macro", "index": 1, "mode": "toggle" });
+    assert_eq!((&state["keys"][30], &state["keys"][31]), (&plays, &plays));
+    assert_eq!((&state["macros"][1]["events"], &state["notes"][1]), (&events, &note));
+
+    // Other keys and another way to repeat: the key that left goes back to what it was.
+    let note = json!({ "name": "Andar", "mode": "count", "count": 3 });
+    let state = send(&panel, json!({ "index": 1, "events": events, "note": note, "keys": [31] })).body;
+    assert_eq!(state["keys"][30], state["defaultKeys"][30]);
+    assert_eq!(
+        state["keys"][31],
+        json!({ "kind": "macro", "index": 1, "mode": "count", "count": 3 })
+    );
+
+    // Nothing is written when part of it is wrong.
+    let before = fake.memory.lock().unwrap().clone();
+    for (index, mode, key) in [(1, "count", 200), (64, "once", 30), (1, "sometimes", 30)] {
+        let note = json!({ "name": "", "mode": mode });
+        assert_eq!(
+            send(&panel, json!({ "index": index, "events": events, "note": note, "keys": [key] })).status,
+            400
+        );
+    }
+    assert_eq!(*fake.memory.lock().unwrap(), before);
+
+    // The name is still there the next time, with the color.
+    let (_, controller) = setup();
+    let again = Panel::with(controller, notes);
+    assert_eq!(again.handle("GET", "api/state", b"").body["notes"][1]["name"], "Andar");
+    assert_eq!(again.color(), "grey");
+
+    let empty = json!({ "index": 1, "events": [], "note": { "name": "", "mode": "once" }, "keys": [] });
+    let state = send(&panel, empty).body;
+    assert_eq!((&state["keys"][31], &state["macros"]), (&state["defaultKeys"][31], &json!([])));
+    assert_eq!(state["notes"][1]["name"], "");
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
 fn the_color_is_saved_and_never_sent_to_the_keyboard() {
     let folder = std::env::temp_dir().join(format!("umbra-keyboard-{}", std::process::id()));
     let notes = folder.join("keyboard.json");

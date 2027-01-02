@@ -129,7 +129,13 @@ pub const BUTTON: Words = Words {
 pub const SPOT: Words = Words {
     place: "botão",
     press: "toque",
-    toggle: ("Liga e desliga", "Um toque começa. Outro toque no mesmo botão para."),
+    toggle: ("Liga e desliga", "Um toque começa. Outro toque para."),
+};
+
+pub const KEY: Words = Words {
+    place: "tecla",
+    press: "toque",
+    toggle: ("Liga e desliga", "Um toque começa. Outro toque para."),
 };
 
 /// How a macro repeats: each way with a drawing of what the finger does and what plays.
