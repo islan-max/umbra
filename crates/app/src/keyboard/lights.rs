@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 use umbra_keyboard::codec::LIGHT_MODES;
 
 use super::board::Cap;
+use super::effects::{self, Motion};
 use super::link::{Known, Settings};
 use super::{Page, WASD, columns, title};
 use crate::theme::*;
@@ -34,6 +35,7 @@ pub struct Draft {
     brush: Option<String>,
     /// Keys painted since the last answer.
     painted: Vec<(usize, String)>,
+    motion: Motion,
 }
 
 impl Draft {
@@ -52,7 +54,20 @@ impl Draft {
         self.brush.as_deref().unwrap_or(SWATCHES[0])
     }
 
-    /// The light under a key. The effects that move are shown stopped.
+    /// The effect goes on. Says if there is more to see.
+    pub fn advance(&mut self, now: f64, known: &Known) -> bool {
+        let speed = self.now.speed as f32 / known.info.speed_max.max(1) as f32;
+        self.motion.advance(now, self.now.mode, speed.clamp(0.0, 1.0)) && self.now.brightness > 0
+    }
+
+    /// A key went down.
+    pub fn press(&mut self, cap: &Cap) {
+        if effects::waits_for_keys(self.now.mode) {
+            self.motion.press([cap.home[0] as f32, cap.home[2] as f32]);
+        }
+    }
+
+    /// The light under a key.
     pub fn glow(&self, known: &Known, cap: &Cap) -> Option<Color32> {
         let now = &self.now;
         if now.mode == OFF || now.brightness == 0 {
@@ -69,8 +84,24 @@ impl Draft {
                 let [from, to] = GRADIENTS[now.gradient as usize % 4];
                 one(from).lerp_to_gamma(one(to), across.clamp(0.0, 1.0))
             }
-            mode if has(mode, "color") && !now.multicolor => one(&now.color),
-            _ => egui::ecolor::Hsva::new(across.rem_euclid(1.0), 0.85, 1.0, 1.0).into(),
+            mode => {
+                let light = self
+                    .motion
+                    .light(mode, [cap.home[0] as f32, cap.home[2] as f32], now.direction != 0);
+                let many = now.multicolor || !has(mode, "color");
+                // Waves of light are for one color: with all of them, the colors are the wave.
+                let full = many && effects::always_lit(mode);
+                let power = if full { 1.0 } else { light.power };
+                if power < 0.01 {
+                    return None;
+                }
+                let color = match many {
+                    true => egui::ecolor::Hsva::new(light.hue.rem_euclid(1.0), 0.85, 1.0, 1.0).into(),
+                    false => one(&now.color),
+                };
+                // The scene darkens what is not full, so half of the light has to go there as more than half.
+                Color32::BLACK.lerp_to_gamma(color, power.powf(0.45))
+            }
         })
     }
 
@@ -177,6 +208,9 @@ impl Page {
             self.level(ui, "Brilho", "brightness", known.info.light_max);
             if has(mode, "speed") {
                 self.level(ui, "Velocidade", "speed", known.info.speed_max);
+            }
+            if effects::waits_for_keys(mode) {
+                note(ui, "Este só acende com as teclas: digite no teclado para ver aqui também.");
             }
             if has(mode, "direction") {
                 group(ui, "Direção");

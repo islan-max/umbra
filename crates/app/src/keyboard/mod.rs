@@ -1,6 +1,7 @@
 //! The keyboard in 3D, with its options underneath.
 mod advanced;
 pub mod board;
+mod effects;
 mod inside;
 mod keys;
 mod lights;
@@ -14,6 +15,7 @@ mod travel;
 use std::collections::VecDeque;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use egui::emath::GuiRounding;
 use egui::epaint::{RectShape, TextShape};
@@ -54,6 +56,9 @@ const SHOWN: usize = 17;
 const HINT: &str = "Arraste para girar o teclado · puxe a alça";
 const CLICK_HINT: &str = "Arraste para girar o teclado · puxe a alça · clique numa tecla para escolher";
 const OPEN_HINT: &str = "O sensor mede a distância do ímã e sabe quanto a tecla afundou · arraste para girar";
+
+/// Between two pictures of the lights.
+const LIGHTS_PACE: Duration = Duration::from_millis(33);
 
 /// The keys of games.
 const WASD: [usize; 4] = [17, 30 + 1, 32, 33];
@@ -266,6 +271,10 @@ impl Page {
             if matches!(action, Action::Key { id } if id == heard) {
                 board.press(index, down.then_some(f64::MAX));
                 found = true;
+                let caps = self.body.iter().flat_map(|body| &body.caps);
+                if let (true, Some(cap)) = (down, caps.into_iter().find(|cap| cap.index == index)) {
+                    self.lights.press(cap);
+                }
             }
         }
         found
@@ -451,6 +460,13 @@ impl Page {
         let touch = board.touch(ui, &stage, area, clickable);
         if board.advance(now, aspect) {
             ui.ctx().request_repaint();
+        }
+        // The lights only move while the person is here to see them.
+        let seen = hidden < 1.0 && ui.input(|input| input.focused) && ui.style().animation_time > 0.0;
+        if let (Some(known), true) = (&self.known, seen)
+            && self.lights.advance(now, known)
+        {
+            ui.ctx().request_repaint_after(LIGHTS_PACE);
         }
         if let (Some(index), true) = (touch.clicked, clickable) {
             self.click(index);
