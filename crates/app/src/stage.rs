@@ -1,5 +1,6 @@
 //! The 3D model on the screen: a picture that egui shows among everything else.
 use std::rc::Rc;
+use std::time::Duration;
 
 use crate::widgets::still;
 use egui::epaint::{ClippedShape, RectShape};
@@ -139,6 +140,12 @@ pub struct Stage {
     shown: Option<(ID3D11ShaderResourceView, TextureId)>,
 }
 
+/// Asks for the next picture after `pace`. egui takes the time of one picture out of what it is asked to wait.
+pub fn again(ui: &Ui, pace: Duration) {
+    let early = Duration::from_secs_f32(ui.input(|input| input.predicted_dt));
+    ui.ctx().request_repaint_after(pace + early);
+}
+
 impl Stage {
     pub fn new(device: &ID3D11Device, context: &ID3D11DeviceContext, picture: &Shown) -> Result<Self> {
         Ok(Self {
@@ -157,6 +164,10 @@ impl Stage {
 
     /// Draws the picture, if it changed, and puts it in its place.
     pub fn draw(&mut self, picture: &Shown, renderer: &mut Renderer, shapes: &mut [ClippedShape]) -> Result<()> {
+        let pending = |shape: &ClippedShape| matches!(&shape.shape, Shape::Rect(RectShape { brush: Some(brush), .. }) if brush.fill_texture_id == PENDING);
+        if !shapes.iter().any(pending) {
+            return Ok(()); // something covers all of it
+        }
         let texture = match (&mut self.drawer, picture) {
             (Drawer::Model(scene), Shown::Model(one)) => scene.picture(&self.model, &one.view, &one.look, one.size)?,
             (Drawer::Desk(desk), Shown::Desk(table)) => {
@@ -189,5 +200,24 @@ impl Stage {
         if let Some((_, id)) = self.shown {
             renderer.unregister_user_texture(id);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_next_picture_comes_after_the_time_that_was_asked() {
+        let ctx = egui::Context::default();
+        let wait = |pace| {
+            let output = ctx.run_ui(Default::default(), |ui| again(ui, pace));
+            output.viewport_output[&egui::ViewportId::ROOT].repaint_delay
+        };
+        wait(Duration::ZERO); // the first one always asks for another
+        wait(Duration::ZERO);
+        let pace = Duration::from_millis(33);
+        let given = wait(pace);
+        assert!(given >= pace && given < pace * 2, "{given:?}");
     }
 }

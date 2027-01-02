@@ -30,7 +30,7 @@ use crate::stage::{self, Table};
 use crate::studio::Studio;
 use crate::theme::*;
 use crate::ui::{heading, heading_over};
-use crate::widgets::{Kind, arrive, button_in, fitted, hover, tint};
+use crate::widgets::{Kind, arrive, button_in, fitted, hover, still, tint};
 use board::{Board, Body, Dress, Finish, Tint};
 use link::{Answer, COLOR, Known, LIVE, Live, STATE};
 
@@ -59,6 +59,8 @@ const OPEN_HINT: &str = "O sensor mede a distância do ímã e sabe quanto a tec
 
 /// Between two pictures of the lights.
 const LIGHTS_PACE: Duration = Duration::from_millis(33);
+/// Between two pictures of the keyboard that only sways in the air.
+const SWAY_PACE: Duration = Duration::from_millis(16);
 
 /// The keys of games.
 const WASD: [usize; 4] = [17, 30 + 1, 32, 33];
@@ -459,14 +461,17 @@ impl Page {
         let stage = ui.interact(area, Id::new("keyboard"), Sense::click_and_drag());
         let touch = board.touch(ui, &stage, area, clickable);
         if board.advance(now, aspect) {
-            ui.ctx().request_repaint();
+            match board.calm() {
+                true => stage::again(ui, SWAY_PACE),
+                false => ui.ctx().request_repaint(),
+            }
         }
         // The lights only move while the person is here to see them.
-        let seen = hidden < 1.0 && ui.input(|input| input.focused) && ui.style().animation_time > 0.0;
+        let seen = hidden < 1.0 && ui.input(|input| input.focused) && !still(ui);
         if let (Some(known), true) = (&self.known, seen)
             && self.lights.advance(now, known)
         {
-            ui.ctx().request_repaint_after(LIGHTS_PACE);
+            stage::again(ui, LIGHTS_PACE);
         }
         if let (Some(index), true) = (touch.clicked, clickable) {
             self.click(index);

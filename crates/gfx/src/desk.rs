@@ -27,7 +27,7 @@ const BLUISH: Vec3 = [0.591, 0.672, 1.0];
 const KEY_SUN: Vec3 = [-7.0, 13.0, 9.0];
 const KEY_RIM: Vec3 = [10.0, 4.0, -11.0];
 /// The light of the LEDs on the keyboard: pixels for each centimeter, and the size in centimeters.
-const LED_SCALE: usize = 16;
+const LED_SCALE: usize = 8;
 const LED_AREA: [usize; 2] = [32, 11];
 /// Side of the picture of the relief of the surfaces.
 const BUMPS: usize = 256;

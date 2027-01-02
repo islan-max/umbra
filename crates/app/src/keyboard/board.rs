@@ -432,6 +432,7 @@ pub struct Board {
     spare: f64,
     quiet: f64,
     awake: bool,
+    calm: bool,
     inside: Option<(Inside, Rc<Model>)>,
     /// The names of the pieces of the open key.
     pub names: Vec<Name>,
@@ -485,6 +486,7 @@ impl Board {
             spare: 0.0,
             quiet: 0.0,
             awake: true,
+            calm: false,
             inside: None,
             names: Vec::new(),
             shot: None,
@@ -751,6 +753,13 @@ impl Board {
         let fabric = self.strap.step(&self.frame);
         let cord = self.cable.step(&self.frame);
         let mut moving = sway > 0.0 || fabric > 0.9 || cord > 0.5 || self.strap.held.is_some();
+        self.calm = sway > 0.0
+            && self.strap.held.is_none()
+            && self.inside.is_none()
+            && self.keys.iter().all(Key::still)
+            && fabric.max(cord) < 4.0
+            && self.lift.speed.abs() < 0.6
+            && self.yaw.speed.abs().max(self.pitch.speed.abs()) < 0.05;
         for (one, goal) in [self.lift, self.yaw, self.pitch].iter().zip(self.goal) {
             moving |= one.speed.abs() > 1e-3 || (one.at - goal).abs() > 1e-3;
         }
@@ -810,6 +819,11 @@ impl Board {
         self.look();
         self.shot = None;
         self.awake
+    }
+
+    /// It only sways in the air, so slowly that it does not need every picture the screen can show.
+    pub fn calm(&self) -> bool {
+        self.calm && self.hold.is_none() && self.trip.is_none()
     }
 
     /// How much closer the lens brings it, so the whole width is in sight.
@@ -1184,6 +1198,29 @@ mod tests {
                 ..Default::default()
             })
         ));
+    }
+
+    #[test]
+    fn in_the_air_it_sways_slowly_and_then_stops() {
+        let mut board = Board::new(Rc::new(Body::new()), 0, 2.6);
+        settle(&mut board);
+        board.pick_up();
+        board.goal[1] = 1.5;
+        board.wake();
+        let (mut calm, mut first) = (0, None);
+        let end = (0..).find(|frame| {
+            let time = 200.0 + *frame as f64 / 60.0;
+            let goes = board.advance(time, 2.6);
+            if board.calm() {
+                calm += 1;
+                first.get_or_insert(*frame);
+            }
+            !goes || *frame > 60 * 40
+        });
+        // Every picture while it turns, fewer once it only sways.
+        assert!((20..240).contains(&first.unwrap()), "{first:?}");
+        assert!(calm > 60 * 12, "{calm}");
+        assert!(end.unwrap() < 60 * 30, "{end:?}");
     }
 
     #[test]
